@@ -15,7 +15,23 @@ void core_crash_handlers(void);                 /* for the calling process; agai
 void core_run_exit_handlers(void);              /* atexit list, then destructors of the images */
 void core_run_thread_exit(struct guest_thread* t); /* C++ thread_local destructors */
 void core_memory_open(void);
+/* Direct memory with its old contents; align up to 2 MB at least. NULL without memory. */
+void* core_direct_map(size_t bytes, size_t align, const char* what);
+int core_direct_unmap(void* base, size_t bytes); /* only a whole block from core_direct_map */
+void core_heap_thread_done(void);
 const char* core_program_path(void);
 /* Loads and runs one Linux program; the caller must not be one of its threads.
  * Returns how it ended. limit_s = 0: no time limit. */
 int core_program_run(const char* path, int argc, char** argv, char** envp, const char* const* libs, int nlibs, int limit_s, int* status);
+int core_protect(void* p, size_t size, int prot); /* 1 read, 2 write, 4 execute; whole 16 KB pages */
+
+/* On the PC (tests) the thread's block is an ordinary thread variable. */
+#ifdef __linux__
+extern _Thread_local struct guest_thread test_guest_thread;
+#define SELF() (&test_guest_thread)
+#define ENTER() (void)0
+#else
+#define SELF() guest_self()
+#define ENTER() guest_thread_enter()
+#endif
+#define SELF_ERRNO(e) (void)(SELF()->guest_errno = (e))

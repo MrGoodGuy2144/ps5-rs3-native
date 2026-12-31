@@ -20,6 +20,7 @@ void* ps5_calloc(size_t n, size_t size);
 void* ps5_realloc(void* p, size_t n);
 void ps5_free(void* p);
 void* ps5_memalign(size_t align, size_t n);
+size_t ps5_malloc_usable_size(void* p);
 
 /* Direct memory in chunks for this process: read+write, 64 KB aligned, zeroed. */
 void* core_direct_alloc(size_t bytes, const char* what);

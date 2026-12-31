@@ -8,8 +8,10 @@ export PS5_CLANG ?= /usr/bin/clang
 export USE_CCACHE ?= 0
 export BUILD_JOBS ?= 4
 export APP_SOURCE_DIR ?= src/ps5
-export APP_EXTRA_SOURCES ?= src/loader/image.c src/loader/pageprot.c src/loader/stubs.S
-export APP_INCLUDE_PATHS ?= src/loader src/ps5
+# zlib 1.3.2, the copy that setup-native-dependencies.sh checks
+ZLIB := $(addprefix .deps/native/zlib/zlib-1.3.2/,adler32.c crc32.c inflate.c inffast.c inftrees.c zutil.c compress.c uncompr.c deflate.c trees.c)
+export APP_EXTRA_SOURCES ?= src/loader/image.c src/loader/pageprot.c src/loader/stubs.S $(ZLIB)
+export APP_INCLUDE_PATHS ?= src/loader src/ps5 third_party/mimalloc/include
 export APP_ASSETS ?=
 .PHONY: app test pc check
 app: check

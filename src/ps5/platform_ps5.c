@@ -2,7 +2,7 @@
 /* Memory for program images: anonymous read+write memory that mprotect() then
  * turns into code, as measured in docs/probe-tls-result.txt. */
 #include <sys/mman.h>
-#include "core.h"
+#include "core_internal.h"
 #include "loader.h"
 #include "sce.h"
 
@@ -18,7 +18,8 @@ void* plat_reserve(size_t size) {
   return core_direct_alloc(size, "program image");
 }
 
+int core_protect(void* p, size_t size, int prot) { return sceKernelMprotect(p, size, prot) ? -1 : 0; }
 int plat_protect(void* p, size_t size, int prot) {
   int q = (prot & PP_R ? PROT_READ : 0) | (prot & PP_W ? PROT_WRITE : 0) | (prot & PP_X ? PROT_EXEC : 0);
-  return sceKernelMprotect(p, size, q) ? -1 : 0;
+  return core_protect(p, size, q);
 }

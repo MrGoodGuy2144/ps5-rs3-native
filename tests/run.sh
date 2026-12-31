@@ -45,7 +45,7 @@ decoder() {
 # sources it needs in a first-lines comment "sources: ...".
 ps5() {
   n=$(basename "$1" .c); extra=$(sed -n 's|.*sources: \(.*\)\*/.*|\1|p' "$1"); mkdir -p "$O/ps5"
-  (cd "$root" && gcc -O1 -g -Wall -Wextra -Isrc/ps5 -Isrc/loader -o "$O/ps5/$n" "tests/$1" $extra -lpthread -lm) || { echo "FAIL ps5 $n (compile)"; return; }
+  (cd "$root" && gcc -O1 -g -Wall -Wextra -Wno-enum-compare -Wno-infinite-recursion -Isrc/ps5 -Isrc/loader -o "$O/ps5/$n" "tests/$1" $extra -lpthread -lm) || { echo "FAIL ps5 $n (compile)"; return; }
   timeout 60 "$O/ps5/$n" || echo "FAIL ps5 $n (exit $?)"
 }
 fragments() { python3 -I "$root/scripts/check-fragments.py" && echo "ok   fragments (every import exactly once)" || echo "FAIL fragments"; }

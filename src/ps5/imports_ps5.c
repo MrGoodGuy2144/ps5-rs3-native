@@ -45,6 +45,17 @@ static void* remember(const char* name, void* addr) {
   return addr;
 }
 
+/* Called millions of times per second: bound without a stub, so they cost nothing
+ * extra and do not push the interesting calls out of the ring. */
+static int is_hot(const char* name) {
+  static const char* const hot[] = {"memcpy", "memmove", "memset", "memcmp", "memchr", "strlen", "strcmp", "strncmp", "strchr", "malloc", "calloc",
+    "realloc", "free", "pthread_mutex_lock", "pthread_mutex_unlock", "pthread_mutex_trylock", "pthread_getspecific", "pthread_self", "__errno_location",
+    "__tls_get_addr", "clock_gettime", "sin", "cos", "sinf", "cosf", "sincosf", "sincos", "tanf", "tan", "asinf", "acosf", "atan2f", "atan2", "atanf", "powf",
+    "pow", "expf", "exp", "logf", "log", "fmodf", "fmod", "floor", "ceilf", "truncf", "roundf", "modff", "ldexpf", "__ctype_b_loc", "__ctype_tolower_loc", "__ctype_toupper_loc"};
+  for (size_t i = 0; i < sizeof hot / sizeof *hot; ++i) if (!strcmp(hot[i], name)) return 1;
+  return 0;
+}
+
 void* import_bind(const image* im, uint32_t i) {
   const Elf64_Sym* s = &im->symtab[i];
   const char* name = im->strtab + s->st_name;
@@ -58,6 +69,7 @@ void* import_bind(const image* im, uint32_t i) {
   if (e && e->kind == K_OPTIONAL) return NULL;
   if (e && e->kind == K_DATA) return e->addr;
   if (!e) core_log("%s: import %s is in no fragment; stops when called", im->name, name);
+  if (e && e->addr && is_hot(name)) return remember(name, e->addr);
   return remember(name, slot_new(name, e ? e->area : "unlisted", e ? e->addr : NULL, e ? e->kind : K_REFUSE));
 }
 
@@ -65,6 +77,7 @@ void* import_by_name(const char* name) {
   for (size_t k = 0; k < nbound; ++k) if (!strcmp(bound[k].name, name)) return bound[k].addr;
   const entry* e = find(name);
   if (!e || !e->addr) return NULL;
+  if (is_hot(name)) return e->addr;
   return e->kind == K_DATA ? e->addr : remember(e->name, slot_new(e->name, e->area, e->addr, e->kind));
 }
 void* core_import(const char* name) { return import_by_name(name); }

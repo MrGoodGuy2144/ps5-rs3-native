@@ -36,7 +36,7 @@ static void put(char** env, const char* line) {
   if (i < MAX_LINES) env[i] = strdup(line);
 }
 
-static char* g_env[MAX_LINES + 1];
+char* g_env[MAX_LINES + 1];
 static int g_debug;
 int core_debug(void) { return g_debug; }
 

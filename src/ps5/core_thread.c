@@ -43,6 +43,7 @@ void guest_thread_leave(void) {
   if (!guest_thread_entered()) return;
   struct guest_thread* t = guest_self();
   core_run_thread_exit(t);
+  core_heap_thread_done();
   if (t->system_thread) pthread_setspecific(g_key, NULL);
   uint64_t base = t->host_base;
   t->magic = 0;
