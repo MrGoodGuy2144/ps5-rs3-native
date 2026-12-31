@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/* pthread_*, syscall(), signals, time and sleep. Kinds: OWN = our ps5_<name>, HOST = the console's function as it is,
+ * DATA = our variable ps5_data_<name>, STUB = stops the program at the first call. */
+OWN(clock)                              // rs2client
+OWN(clock_gettime)                      // rs2client, libcrypto
+OWN(difftime)                           // rs2client
+OWN(gettimeofday)                       // rs2client, libcrypto, libssl
+OWN(gmtime)                             // rs2client
+OWN(gmtime_r)                           // rs2client, libcrypto
+OWN(kill)                               // rs2client
+OWN(localtime)                          // rs2client
+OWN(localtime_r)                        // rs2client
+OWN(mktime)                             // rs2client
+OWN(nanosleep)                          // rs2client
+OWN(pthread_attr_destroy)               // rs2client
+OWN(pthread_attr_getstacksize)          // rs2client
+OWN(pthread_attr_init)                  // rs2client
+OWN(pthread_attr_setstacksize)          // rs2client
+OWN(pthread_cond_broadcast)             // rs2client
+OWN(pthread_cond_destroy)               // rs2client
+OWN(pthread_cond_signal)                // rs2client
+OWN(pthread_cond_timedwait)             // rs2client
+OWN(pthread_cond_wait)                  // rs2client
+OWN(pthread_create)
+OWN(pthread_detach)                     // rs2client
+OWN(pthread_getspecific)                // libcrypto
+OWN(pthread_join)                       // rs2client
+OWN(__pthread_key_create)               // rs2client
+OWN(pthread_key_create)                 // libcrypto
+OWN(pthread_key_delete)                 // libcrypto
+OWN(pthread_mutex_destroy)              // rs2client
+OWN(pthread_mutex_init)                 // rs2client
+OWN(pthread_mutex_lock)                 // rs2client
+OWN(pthread_mutex_trylock)              // rs2client
+OWN(pthread_mutex_unlock)               // rs2client
+OWN(pthread_once)                       // rs2client, libcrypto
+OWN(pthread_rwlock_destroy)             // libcrypto
+OWN(pthread_rwlock_init)                // libcrypto
+OWN(pthread_rwlock_rdlock)              // libcrypto
+OWN(pthread_rwlock_unlock)              // libcrypto
+OWN(pthread_rwlock_wrlock)              // libcrypto
+OWN(pthread_self)                       // libcrypto
+OWN(pthread_setschedparam)              // rs2client
+OWN(pthread_setspecific)                // libcrypto
+OWN(raise)                              // rs2client
+OWN(sched_yield)                        // rs2client
+OWN(sigaction)                          // rs2client, libcrypto
+OWN(sigaltstack)                        // rs2client
+OWN(signal)                             // libcrypto
+OWN(sleep)                              // rs2client
+OWN(syscall)                            // rs2client, libcrypto
+OWN(time)                               // rs2client, libcrypto, libssl
+OWN(usleep)                             // rs2client
+// not used by the client, but by the test programs and complete as a set
+OWN(clock_getres)
+OWN(pthread_attr_getdetachstate)
+OWN(pthread_attr_setdetachstate)
+OWN(pthread_cond_clockwait)
+OWN(pthread_cond_init)
+OWN(pthread_condattr_destroy)
+OWN(pthread_condattr_init)
+OWN(pthread_condattr_setclock)
+OWN(pthread_equal)
+OWN(pthread_exit)
+OWN(pthread_getname_np)
+OWN(pthread_getschedparam)
+OWN(pthread_kill)
+OWN(pthread_mutexattr_destroy)
+OWN(pthread_mutexattr_gettype)
+OWN(pthread_mutexattr_init)
+OWN(pthread_mutexattr_settype)
+OWN(pthread_rwlock_tryrdlock)
+OWN(pthread_rwlock_trywrlock)
+OWN(pthread_setname_np)
+OWN(pthread_sigmask)
+OWN(sem_destroy)
+OWN(sem_getvalue)
+OWN(sem_init)
+OWN(sem_post)
+OWN(sem_timedwait)
+OWN(sem_trywait)
+OWN(sem_wait)
+OWN(sigaddset)
+OWN(sigdelset)
+OWN(sigemptyset)
+OWN(sigfillset)
+OWN(sigismember)
+OWN(sigprocmask)
+OWN(timegm)
