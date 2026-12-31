@@ -14,8 +14,8 @@ mkdir -p "$L/out/$name" "$L/home"; echo 0123456789abcdef0123456789abcdef >"$L/ma
 # SINK=1: offline, but the server names lead to a silent local listener (sink.py).
 net=(); [[ ${NET:-off} == on ]] && net=(--share-net)
 hosts=(); if [[ ${SINK:-} && ${NET:-off} != on ]]; then
-  { echo "127.0.0.1 localhost"; grep -oE '[a-z0-9.-]+\.(runescape|jagex)\.com' "${ARGSFILE:-$L/noargs}" | sort -u | sed 's/^\.*/127.0.0.1 /'; } >"$L/hosts"
-  hosts=(--ro-bind "$L/hosts" /etc/hosts --cap-add CAP_NET_BIND_SERVICE --setenv SINK 1)
+  { echo "127.0.0.1 localhost"; grep -oE '[a-z0-9.-]+\.(runescape|jagex)\.com' "${ARGSFILE:-$L/noargs}" | sort -u | sed 's/^\.*/192.0.2.1 /'; } >"$L/hosts"
+  hosts=(--ro-bind "$L/hosts" /etc/hosts --cap-add CAP_NET_BIND_SERVICE --cap-add CAP_NET_ADMIN --setenv SINK 1)
 fi
 b=(--unshare-all "${net[@]}" --die-with-parent --new-session --dev /dev --proc /proc --tmpfs /tmp --perms 1777 --dir /tmp/.X11-unix
   --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 --symlink usr/bin /sbin

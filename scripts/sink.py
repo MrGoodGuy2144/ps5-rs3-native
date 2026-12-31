@@ -4,7 +4,7 @@ connections, notes port and byte counts, never answers. usage: sink.py LOG PORT.
 import selectors, socket, sys, time
 log = open(sys.argv[1], "w", buffering=1); t0 = time.time(); sel = selectors.DefaultSelector()
 for p in map(int, sys.argv[2:]):
-    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", p)); s.listen(64); sel.register(s, 1, ("listen", p))
+    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("0.0.0.0", p)); s.listen(64); sel.register(s, 1, ("listen", p))
 while True:
     for k, _ in sel.select():
         kind, p = k.data

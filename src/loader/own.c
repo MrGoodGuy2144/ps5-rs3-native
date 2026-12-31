@@ -13,6 +13,7 @@
 #include "loader.h"
 
 extern int g_keep_crash;
+int own_pthread_create(pthread_t* t, const pthread_attr_t* a, void* (*fn)(void*), void* arg);
 
 /* ---- start and exit ---- */
 static void run_all_fini(void) {
