@@ -53,6 +53,7 @@ void signals_thread_starts(void* stack, uint64_t size); /* our own signal stack 
 
 /* ---- time (threads_time.c) ---- */
 int64_t clock_ns(int linux_clock);   /* fast; -1 = no such clock */
+int ps5_nanosleep(const struct linux_timespec* t, struct linux_timespec* left);
 /* Nanoseconds from now until an absolute time, 0 if it has passed, -1 = invalid. */
 int64_t clock_until(int linux_clock, const struct linux_timespec* at);
 
