@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Compiles tests/progs/*, runs each one normally and through the loader (plain
+# and traced) and compares output and exit code. usage: tests/run.sh
+ulimit -c 0
+cd "$(dirname -- "$0")" || exit 2
+root=$PWD/..; L=$root/build/rs3-loader; O=$root/build/tests; mkdir -p "$O"
+"$root/scripts/build.sh" || exit 1
+one() {
+  p=$1; n=$(basename "${p%.*}"); d=$O/$n; mkdir -p "$d"
+  f=(-O1 -g -fPIC -pie -rdynamic -Wl,-z,now -Wl,-z,nopack-relative-relocs -w)
+  if [[ $p == *.cpp ]]; then g++ "${f[@]}" -static-libstdc++ -static-libgcc -o "$d/prog" "$p" -lpthread || { echo "FAIL $n (compile)"; return; }
+  else gcc "${f[@]}" -o "$d/prog" "$p" -lpthread -lm || { echo "FAIL $n (compile)"; return; }; fi
+  cd "$d" || return
+  timeout 20 ./prog one "two words" >ref.out 2>ref.err; r=$?
+  timeout 20 "$L" --allow-unlisted ./prog one "two words" >ldr.out 2>ldr.err; a=$?
+  timeout 20 "$L" --allow-unlisted --trace "$d" ./prog one "two words" >trc.out 2>trc.err; b=$?
+  if [[ $r == 0 && $a == 0 && $b == 0 ]] && cmp -s ref.out ldr.out && cmp -s ref.out trc.out && [[ -s trace.tsv ]]; then echo "ok   $n"; else echo "FAIL $n (normal $r, loader $a, traced $b; see $d)"; fi
+}
+# Programs the loader must refuse with a clear message.
+refuse() { # name, expected text, extra gcc flags
+  d=$O/$1; mkdir -p "$d"
+  gcc -O1 -fPIE -pie -Wl,-z,now -w ${3:-} -o "$d/prog" "refused/$1.c" || { echo "FAIL $1 (compile)"; return; }
+  timeout 20 "$L" "$d/prog" >"$d/out" 2>&1; r=$?
+  if [[ $r == 126 ]] && grep -q "$2" "$d/out"; then echo "ok   $1 (refused as expected)"; else echo "FAIL $1 (exit $r; see $d/out)"; fi
+}
+unit() { gcc -Wall -Wextra -I"$root/src/loader" -o "$O/pageprot" pageprot_test.c "$root/src/loader/pageprot.c" && "$O/pageprot" && echo "ok   pageprot (unit)" || echo "FAIL pageprot"; }
+export -f one refuse; export L O root
+{ unit & for t in \
+    "refuse unlisted_import 'without an implementation was called: getppid'" \
+    "refuse tls_initialised 'TLS has .* initialised bytes'" \
+    "refuse tls_too_big 'does not fit the loader'"; do bash -c "$t" & done
+  printf '%s\n' progs/* | nice -n 15 xargs -P4 -I{} bash -c 'one {}'; wait; } | sort | tee "$O/result.txt"
+! grep -q '^FAIL' "$O/result.txt"
