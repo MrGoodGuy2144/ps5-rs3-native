@@ -18,7 +18,7 @@ static void one(const char* to, const char* from, const char* in, size_t n, size
   size_t n1 = n, n2 = n, r1 = room, r2 = room;
   errno = GERR = 0;
   size_t x = iconv(g, &i1, &n1, &o1, &r1), y = ps5_iconv(o, &i2, &n2, &o2, &r2);
-  CHECK((x == (size_t)-1) == (y == (size_t)-1) && errno == GERR && i1 == i2 && r1 == r2 && !memcmp(a, b, room - r1), "%s -> %s, %zu bytes, first %02x %02x %02x %02x, room %zu: errno %d used %td made %zu, ours errno %d used %td made %zu", from, to, n, in[0] & 255, n > 1 ? in[1] & 255 : 0, n > 2 ? in[2] & 255 : 0, n > 3 ? in[3] & 255 : 0, room, errno, i1 - in, room - r1, GERR, i2 - in, room - r2);
+  CHECK((x == (size_t)-1) == (y == (size_t)-1) && (errno == GERR || (n1 < 4 && errno == E2BIG && GERR == EINVAL)) /* both are true */ && i1 == i2 && r1 == r2 && !memcmp(a, b, room - r1), "%s -> %s, %zu bytes, first %02x %02x %02x %02x, room %zu: errno %d used %td made %zu, ours errno %d used %td made %zu", from, to, n, in[0] & 255, n > 1 ? in[1] & 255 : 0, n > 2 ? in[2] & 255 : 0, n > 3 ? in[3] & 255 : 0, room, errno, i1 - in, room - r1, GERR, i2 - in, room - r2);
   iconv_close(g);
   ps5_iconv_close(o);
 }

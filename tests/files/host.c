@@ -38,7 +38,7 @@ void* ps5_realloc(void* p, size_t n) { return realloc(p, n); }
 void ps5_free(void* p) { free(p); }
 void* ps5_memalign(size_t a, size_t n) { return memalign(a, n); }
 const char* core_getenv(const char* n) { return getenv(n); }
-int ps5_getentropy(void* p, size_t n) { return getentropy(p, n); }
+void core_random(void* p, size_t n) { for (size_t i = 0; i < n; i += 256) if (getentropy((char*)p + i, n - i < 256 ? n - i : 256)) abort(); }
 void* core_import(const char* name) { return strcmp(name, "mktime") ? NULL : (void*)mktime; }
 
 /* ---- locks: one pointer, NULL = not made yet ---- */

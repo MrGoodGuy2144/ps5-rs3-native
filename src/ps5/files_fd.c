@@ -108,7 +108,7 @@ int64_t ps5_read(int fd, void* p, size_t n) {
     case DEV_NULL: return 0;
     case DEV_ZERO: ps5_memset(p, 0, n); return (int64_t)n;
     default:
-      for (size_t i = 0; i < n; i += 256) if (ps5_getentropy((char*)p + i, n - i < 256 ? n - i : 256)) return i ? (int64_t)i : -1;
+      core_random(p, n);
       return (int64_t)n;
   }
 }
@@ -218,7 +218,7 @@ int ps5_mkstemp64(char* path) {
   if (n < 6 || ps5_strcmp(path + n - 6, "XXXXXX")) { g_errno = LINUX_EINVAL; return -1; }
   for (int tries = 0; tries < 100; ++tries) {
     uint8_t r[6];
-    if (ps5_getentropy(r, sizeof r)) break;
+    core_random(r, sizeof r);
     for (int i = 0; i < 6; ++i) path[n - 6 + (size_t)i] = set[r[i] % 62];
     int fd = ps5_open64(path, LINUX_O_RDWR | LINUX_O_CREAT | LINUX_O_EXCL, 0600);
     if (fd >= 0) return fd;

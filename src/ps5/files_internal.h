@@ -80,7 +80,6 @@ int ps5___lxstat64(int ver, const char* path, struct linux_stat* st);
 int ps5___xstat64(int ver, const char* path, struct linux_stat* st);
 int ps5_unlink(const char* path);
 int ps5_mkstemp64(char* path);
-int ps5_getentropy(void* p, size_t n); /* core */
 
 /* ---- locale and conversions ---- */
 char* ps5___nl_langinfo_l(int item, struct linux_locale* l);
