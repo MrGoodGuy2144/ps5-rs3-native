@@ -1,4 +1,3 @@
-/* Local copy until the core branch is merged; then src/ps5/linux_abi.h is used and this file can go. */
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* What the Linux program means by its numbers and types (x86-64, glibc).
  * Console code never includes Linux headers; it uses these names. Each area adds

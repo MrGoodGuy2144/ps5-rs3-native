@@ -1,4 +1,3 @@
-/* Local copy until the core branch is merged; then src/ps5/guest_thread.h is used and this file can go. */
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* The per-thread block of the Linux program on the PS5 ("shift C" in
  * docs/ps5-design.md):
@@ -32,6 +31,7 @@ struct guest_thread {
   int32_t guest_errno;     /* 0x40 Linux numbers */
   int32_t number;          /* 0x44 1, 2, 3 ... in order of entering */
   /* ---- core ---- */
+  void* heap_private[2];   /* 0x48 mimalloc's per-thread pointers */
   void* block;             /* start of the allocation */
   void* exit_list;         /* __cxa_thread_atexit_impl */
   uint32_t ring_at;        /* the last import calls, for crash reports */

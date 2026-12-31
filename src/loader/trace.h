@@ -16,6 +16,7 @@ extern slot g_slots[MAX_SLOTS];
 extern uint32_t g_nslots;
 extern uint32_t g_counts[MAX_THREADS][MAX_SLOTS]; /* each row is written by one thread only */
 extern uint32_t g_nthreads, g_order;
+uint8_t* slot_hook_address(void);
 extern struct thread_info { void* start; void* object; uint64_t tsc; int tid; } g_threads[MAX_THREADS];
 uint32_t trace_thread_id(void);
 void slot_missing(const slot* s, void* caller);
