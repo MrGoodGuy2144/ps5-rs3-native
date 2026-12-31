@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/* files, FILE functions, locale, characters, strings, printf/scanf, math. Kinds: OWN = our ps5_<name>, HOST = the console's function as it is,
+ * DATA = our variable ps5_data_<name>, STUB = stops the program at the first call. */
+STUB(access)                            // rs2client
+STUB(acos)                              // rs2client
+STUB(acosf)                             // rs2client
+STUB(asin)                              // rs2client
+STUB(asinf)                             // rs2client
+STUB(atan)                              // rs2client
+STUB(atan2)                             // rs2client
+STUB(atan2f)                            // rs2client
+STUB(atanf)                             // rs2client
+STUB(bind_textdomain_codeset)           // rs2client
+STUB(btowc)                             // rs2client
+STUB(cbrt)                              // rs2client
+STUB(ceilf)                             // rs2client
+STUB(chmod)                             // libcrypto
+STUB(clearerr)                          // rs2client, libcrypto
+STUB(close)                             // rs2client, libcrypto
+STUB(closedir)                          // rs2client, libcrypto
+STUB(cos)                               // rs2client
+STUB(cosf)                              // rs2client
+STUB(__ctype_b_loc)                     // rs2client, libcrypto
+STUB(__ctype_get_mb_cur_max)            // rs2client
+STUB(__ctype_tolower_loc)               // rs2client
+STUB(__ctype_toupper_loc)               // rs2client
+STUB(dgettext)                          // rs2client
+STUB(__duplocale)                       // rs2client
+STUB(exp)                               // rs2client
+STUB(expf)                              // rs2client
+STUB(fchmod)                            // rs2client
+STUB(fchown)                            // rs2client
+STUB(fclose)                            // rs2client, libcrypto
+STUB(fcntl64)                           // rs2client
+STUB(fdopen)                            // libcrypto
+STUB(feof)                              // rs2client, libcrypto
+STUB(ferror)                            // rs2client, libcrypto
+STUB(fflush)                            // rs2client, libcrypto
+STUB(fgetc)                             // rs2client
+STUB(fgets)                             // rs2client, libcrypto
+STUB(fileno)                            // rs2client, libcrypto
+STUB(flockfile)                         // rs2client
+STUB(floor)                             // rs2client
+STUB(fmaf)                              // rs2client
+STUB(fmod)                              // rs2client
+STUB(fmodf)                             // rs2client
+STUB(fopen)                             // rs2client, libcrypto
+STUB(fopen64)                           // rs2client, libcrypto
+STUB(__fprintf_chk)                     // rs2client, libcrypto
+STUB(fputc)                             // rs2client, libcrypto
+STUB(fputs)                             // rs2client, libcrypto
+STUB(fread)                             // rs2client, libcrypto
+STUB(__fread_chk)                       // libcrypto
+STUB(__freelocale)                      // rs2client
+STUB(freopen64)                         // rs2client
+STUB(frexp)                             // rs2client
+STUB(fseek)                             // rs2client, libcrypto
+STUB(fseeko64)                          // rs2client
+STUB(fsync)                             // rs2client
+STUB(ftell)                             // rs2client, libcrypto
+STUB(ftello64)                          // rs2client
+STUB(ftruncate64)                       // rs2client
+STUB(funlockfile)                       // rs2client
+STUB(fwrite)                            // rs2client, libcrypto
+STUB(__fxstat)                          // libcrypto
+STUB(__fxstat64)                        // rs2client
+STUB(getc)                              // rs2client
+STUB(getcwd)                            // rs2client
+STUB(gettext)                           // rs2client
+STUB(getwc)                             // rs2client
+STUB(iconv)                             // rs2client
+STUB(iconv_close)                       // rs2client
+STUB(iconv_open)                        // rs2client
+STUB(isblank)                           // rs2client
+STUB(__isoc99_sscanf)                   // rs2client, libcrypto
+STUB(isspace)                           // rs2client
+STUB(__iswctype_l)                      // rs2client
+STUB(ldexpf)                            // rs2client
+STUB(localeconv)                        // rs2client
+STUB(log)                               // rs2client
+STUB(log10)                             // rs2client
+STUB(log2)                              // rs2client
+STUB(logf)                              // rs2client
+STUB(lseek)                             // libcrypto
+STUB(lseek64)                           // rs2client
+STUB(__lxstat)                          // rs2client
+STUB(__lxstat64)                        // rs2client
+STUB(mbrtowc)                           // rs2client
+STUB(mbsnrtowcs)                        // rs2client
+STUB(mbsrtowcs)                         // rs2client
+STUB(memchr)                            // rs2client, libcrypto, libssl
+STUB(memcmp)                            // rs2client, libcrypto, libssl
+STUB(memcpy)                            // rs2client, libcrypto, libssl
+STUB(__memcpy_chk)                      // rs2client, libcrypto, libssl
+STUB(memmove)                           // rs2client, libcrypto, libssl
+STUB(__memmove_chk)                     // rs2client
+STUB(memset)                            // rs2client, libcrypto, libssl
+STUB(__memset_chk)                      // rs2client, libcrypto, libssl
+STUB(mkdir)                             // rs2client
+STUB(mkfifo)                            // rs2client
+STUB(mkstemp64)                         // rs2client
+STUB(modf)                              // rs2client
+STUB(modff)                             // rs2client
+STUB(__newlocale)                       // rs2client
+STUB(__nl_langinfo_l)                   // rs2client
+STUB(open)                              // libcrypto
+STUB(open64)                            // rs2client
+STUB(__open64_2)                        // rs2client
+STUB(opendir)                           // rs2client, libcrypto
+STUB(perror)                            // libcrypto
+STUB(pow)                               // rs2client
+STUB(powf)                              // rs2client
+STUB(__printf_chk)                      // rs2client
+STUB(putc)                              // rs2client
+STUB(putwc)                             // rs2client
+STUB(qsort)                             // rs2client, libcrypto, libssl
+STUB(rand)                              // rs2client
+STUB(read)                              // rs2client, libcrypto
+STUB(readdir)                           // libcrypto
+STUB(readdir64)                         // rs2client
+STUB(readlink)                          // rs2client
+STUB(realpath)                          // rs2client
+STUB(remove)                            // rs2client
+STUB(rename)                            // rs2client
+STUB(rmdir)                             // rs2client
+STUB(roundf)                            // rs2client
+STUB(setbuf)                            // libcrypto
+STUB(setlocale)                         // rs2client
+STUB(setvbuf)                           // rs2client
+STUB(sin)                               // rs2client
+STUB(sincos)                            // rs2client
+STUB(sincosf)                           // rs2client
+STUB(sinf)                              // rs2client
+STUB(snprintf)                          // rs2client
+STUB(__snprintf_chk)                    // rs2client
+STUB(__sprintf_chk)                     // rs2client, libcrypto, libssl
+STUB(srand)                             // rs2client
+DATA(stderr)                            // rs2client, libcrypto
+DATA(stdin)                             // rs2client, libcrypto
+DATA(stdout)                            // rs2client
+STUB(stpcpy)                            // libcrypto
+STUB(strcasecmp)                        // libcrypto, libssl
+STUB(strcat)                            // rs2client, libcrypto
+STUB(__strcat_chk)                      // libcrypto
+STUB(strchr)                            // rs2client, libcrypto, libssl
+STUB(strcmp)                            // rs2client, libcrypto, libssl
+STUB(strcoll)                           // rs2client
+STUB(__strcoll_l)                       // rs2client
+STUB(strcpy)                            // rs2client, libcrypto, libssl
+STUB(__strcpy_chk)                      // rs2client
+STUB(strcspn)                           // rs2client, libcrypto
+STUB(strdup)                            // rs2client, libcrypto
+STUB(strerror)                          // rs2client
+STUB(strerror_r)                        // rs2client
+STUB(strftime)                          // rs2client
+STUB(__strftime_l)                      // rs2client
+STUB(strlen)                            // rs2client, libcrypto, libssl
+STUB(strncasecmp)                       // libcrypto, libssl
+STUB(strncmp)                           // rs2client, libcrypto, libssl
+STUB(strncpy)                           // rs2client, libcrypto
+STUB(__strncpy_chk)                     // rs2client
+STUB(strpbrk)                           // rs2client
+STUB(strrchr)                           // rs2client, libcrypto
+STUB(strsignal)                         // rs2client
+STUB(strspn)                            // rs2client, libcrypto
+STUB(strstr)                            // rs2client, libcrypto
+STUB(strtod)                            // rs2client
+STUB(__strtod_l)                        // rs2client
+STUB(strtof)                            // rs2client
+STUB(__strtof_l)                        // rs2client
+STUB(strtok_r)                          // rs2client
+STUB(strtol)                            // rs2client, libcrypto, libssl
+STUB(strtold_l)                         // rs2client
+STUB(strtoll)                           // rs2client
+STUB(strtoul)                           // rs2client, libcrypto
+STUB(strtoull)                          // rs2client
+STUB(__strxfrm_l)                       // rs2client
+STUB(tan)                               // rs2client
+STUB(tanf)                              // rs2client
+STUB(tmpfile64)                         // rs2client
+STUB(tolower)                           // rs2client
+STUB(toupper)                           // rs2client
+STUB(__towlower_l)                      // rs2client
+STUB(__towupper_l)                      // rs2client
+STUB(truncf)                            // rs2client
+STUB(__uflow)                           // rs2client
+STUB(ungetc)                            // rs2client
+STUB(ungetwc)                           // rs2client
+STUB(unlink)                            // rs2client
+STUB(__uselocale)                       // rs2client
+STUB(utimes)                            // rs2client
+STUB(__vfprintf_chk)                    // libcrypto
+STUB(vsnprintf)                         // rs2client
+STUB(__vsnprintf_chk)                   // rs2client
+STUB(wcrtomb)                           // rs2client
+STUB(wcscmp)                            // rs2client
+STUB(__wcscoll_l)                       // rs2client
+STUB(__wcsftime_l)                      // rs2client
+STUB(wcslen)                            // rs2client
+STUB(wcsnrtombs)                        // rs2client
+STUB(__wcsxfrm_l)                       // rs2client
+STUB(wctob)                             // rs2client
+STUB(__wctype_l)                        // rs2client
+STUB(wmemchr)                           // rs2client
+STUB(wmemcpy)                           // rs2client
+STUB(wmemmove)                          // rs2client
+STUB(wmemset)                           // rs2client
+STUB(write)                             // rs2client, libcrypto
+STUB(__xpg_basename)                    // rs2client
+STUB(__xpg_strerror_r)                  // rs2client, libcrypto
+STUB(__xstat)                           // rs2client, libcrypto
+STUB(__xstat64)                         // rs2client
