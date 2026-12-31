@@ -87,7 +87,7 @@ unsigned long ps5_getauxval(unsigned long type) {
 }
 int ps5_getentropy(void* buf, size_t n) {
   if (n > 256) { guest_set_errno(LINUX_EIO); return -1; }
-  arc4random_buf(buf, n);
+  core_random(buf, n);
   return 0;
 }
 linux_uid_t ps5_geteuid(void) { return 1000; }

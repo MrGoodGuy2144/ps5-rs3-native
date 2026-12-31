@@ -1,0 +1,2 @@
+Public headers of SDL 2.0.10 (https://www.libsdl.org/release/SDL2-2.0.10.tar.gz, zlib licence), the version in the client's AppImage.
+Only the PC tests include them, to prove the layouts in src/ps5/linux_sdl.h.

@@ -25,6 +25,10 @@ size_t ps5_malloc_usable_size(void* p);
 /* Direct memory in chunks for this process: read+write, 64 KB aligned, zeroed. */
 void* core_direct_alloc(size_t bytes, const char* what);
 
+/* Random bytes from the kernel, good enough for keys. Stops the app if there are none.
+ * Do not use arc4random: the SDK binds it to a library that apps may not get. */
+void core_random(void* buf, size_t n);
+
 /* Address of an import as the program sees it (OWN and HOST functions), NULL if unknown.
  * For functions that hand out functions (dlsym, eglGetProcAddress). */
 void* core_import(const char* name);

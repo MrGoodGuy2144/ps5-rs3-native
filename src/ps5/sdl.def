@@ -1,48 +1,46 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-/* SDL2. Kinds: OWN = our ps5_<name>, HOST = the console's function as it is,
- * DATA = our variable ps5_data_<name>, STUB = stops the program at the first call. */
-STUB(SDL_AddEventWatch)                 // rs2client
-STUB(SDL_CloseAudioDevice)              // rs2client
-STUB(SDL_CreateColorCursor)             // rs2client
-STUB(SDL_CreateRGBSurfaceFrom)          // rs2client
-STUB(SDL_CreateSystemCursor)            // rs2client
-STUB(SDL_CreateWindow)                  // rs2client
-STUB(SDL_DestroyWindow)                 // rs2client
-STUB(SDL_EventState)                    // rs2client
-STUB(SDL_free)                          // rs2client
-STUB(SDL_FreeCursor)                    // rs2client
-STUB(SDL_FreeSurface)                   // rs2client
-STUB(SDL_GetClipboardText)              // rs2client
-STUB(SDL_GetCurrentDisplayMode)         // rs2client
-STUB(SDL_GetDisplayBounds)              // rs2client
-STUB(SDL_GetKeyboardFocus)              // rs2client
-STUB(SDL_GetMouseState)                 // rs2client
-STUB(SDL_GetNumVideoDisplays)           // rs2client
-STUB(SDL_GetWindowDisplayIndex)         // rs2client
-STUB(SDL_GetWindowPosition)             // rs2client
-STUB(SDL_GetWindowSize)                 // rs2client
-STUB(SDL_GetWindowWMInfo)               // rs2client
-STUB(SDL_GL_CreateContext)              // rs2client
-STUB(SDL_GL_DeleteContext)              // rs2client
-STUB(SDL_GL_SetAttribute)               // rs2client
-STUB(SDL_HasIntersection)               // rs2client
-STUB(SDL_Init)                          // rs2client
-STUB(SDL_InitSubSystem)                 // rs2client
-STUB(SDL_JoystickEventState)            // rs2client
-STUB(SDL_JoystickOpen)                  // rs2client
-STUB(SDL_NumJoysticks)                  // rs2client
-STUB(SDL_OpenAudioDevice)               // rs2client
-STUB(SDL_PauseAudioDevice)              // rs2client
-STUB(SDL_PollEvent)                     // rs2client
-STUB(SDL_Quit)                          // rs2client
-STUB(SDL_QuitSubSystem)                 // rs2client
-STUB(SDL_RaiseWindow)                   // rs2client
-STUB(SDL_SetClipboardText)              // rs2client
-STUB(SDL_SetCursor)                     // rs2client
-STUB(SDL_SetEventFilter)                // rs2client
-STUB(SDL_SetWindowFullscreen)           // rs2client
-STUB(SDL_SetWindowIcon)                 // rs2client
-STUB(SDL_SetWindowMinimumSize)          // rs2client
-STUB(SDL_ShowWindow)                    // rs2client
-STUB(SDL_StartTextInput)                // rs2client
-STUB(SDL_StopTextInput)                 // rs2client
+/* The SDL functions of the client. SPDX-License-Identifier: GPL-3.0-or-later */
+OWN(SDL_AddEventWatch)
+OWN(SDL_CloseAudioDevice)
+OWN(SDL_CreateColorCursor)
+OWN(SDL_CreateRGBSurfaceFrom)
+OWN(SDL_CreateSystemCursor)
+OWN(SDL_CreateWindow)
+OWN(SDL_DestroyWindow)
+OWN(SDL_EventState)
+OWN(SDL_free)
+OWN(SDL_FreeCursor)
+OWN(SDL_FreeSurface)
+OWN(SDL_GetClipboardText)
+OWN(SDL_GetCurrentDisplayMode)
+OWN(SDL_GetDisplayBounds)
+OWN(SDL_GetKeyboardFocus)
+OWN(SDL_GetMouseState)
+OWN(SDL_GetNumVideoDisplays)
+OWN(SDL_GetWindowDisplayIndex)
+OWN(SDL_GetWindowPosition)
+OWN(SDL_GetWindowSize)
+OWN(SDL_GetWindowWMInfo)
+OWN(SDL_HasIntersection)
+OWN(SDL_Init)
+OWN(SDL_InitSubSystem)
+OWN(SDL_JoystickEventState)
+OWN(SDL_JoystickOpen)
+OWN(SDL_NumJoysticks)
+OWN(SDL_OpenAudioDevice)
+OWN(SDL_PauseAudioDevice)
+OWN(SDL_PollEvent)
+OWN(SDL_Quit)
+OWN(SDL_QuitSubSystem)
+OWN(SDL_RaiseWindow)
+OWN(SDL_SetClipboardText)
+OWN(SDL_SetCursor)
+OWN(SDL_SetEventFilter)
+OWN(SDL_SetWindowFullscreen)
+OWN(SDL_SetWindowIcon)
+OWN(SDL_SetWindowMinimumSize)
+OWN(SDL_ShowWindow)
+OWN(SDL_StartTextInput)
+OWN(SDL_StopTextInput)
+OWN(SDL_GL_CreateContext)
+OWN(SDL_GL_DeleteContext)
+OWN(SDL_GL_SetAttribute)
