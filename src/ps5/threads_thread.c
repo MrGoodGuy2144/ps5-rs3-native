@@ -11,7 +11,6 @@
 #include "core_internal.h"
 #include "threads.h"
 
-int ps5_getentropy(void* buffer, size_t n);
 
 /* ---- list of threads ---- */
 #define CRASH_STACK 0x10000u
@@ -158,14 +157,14 @@ static int thr_release(struct thr* t) {
 static void ended_add(struct thr* t) {
   low_lock(&g_stack_lock);
   t->next = g_ended;
-  g_ended = t;
+  __atomic_store_n(&g_ended, t, __ATOMIC_RELAXED);
   low_unlock(&g_stack_lock);
 }
 static void ended_clear(void) {
   if (!__atomic_load_n(&g_ended, __ATOMIC_RELAXED)) return;
   low_lock(&g_stack_lock);
   struct thr* t = g_ended;
-  g_ended = NULL;
+  __atomic_store_n(&g_ended, NULL, __ATOMIC_RELAXED);
   low_unlock(&g_stack_lock);
   while (t) { struct thr* next = t->next; thr_release(t); t = next; }
 }
@@ -350,12 +349,10 @@ long ps5_syscall(long n, long a, long b, long c, long d, long e, long f) {
     case LINUX_SYS_sched_yield: host_yield(); return 0;
     case LINUX_SYS_clock_gettime: return ps5_clock_gettime((int)a, (struct linux_timespec*)b);
     case LINUX_SYS_tgkill: r = a == host_getpid() ? -thr_signal((int)b, (int)c) : -LINUX_ESRCH; break;
-    case LINUX_SYS_getrandom: { /* getentropy gives 256 bytes at a time */
+    case LINUX_SYS_getrandom:
       if (c & ~3l) { r = -LINUX_EINVAL; break; }
-      for (long done = 0; done < b; done += 256)
-        if (ps5_getentropy((char*)a + done, (size_t)(b - done > 256 ? 256 : b - done))) return -1;
+      core_random((void*)a, (size_t)b);
       return b;
-    }
     default: {
       static uint8_t told[512];
       if (n < 0 || n >= 512 || !__atomic_exchange_n(&told[n], 1, __ATOMIC_RELAXED)) core_log("system call %ld refused", n);

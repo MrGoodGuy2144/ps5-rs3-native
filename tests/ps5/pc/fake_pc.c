@@ -26,7 +26,7 @@ void* ps5_malloc(size_t n) { return malloc(n); }
 void* ps5_calloc(size_t n, size_t s) { return calloc(n, s); }
 void ps5_free(void* p) { free(p); }
 _Noreturn void ps5_exit(int status) { exit(status); }
-int ps5_getentropy(void* b, size_t n) { return getentropy(b, n); }
+void core_random(void* b, size_t n) { if (getrandom(b, n, 0) != (ssize_t)n) abort(); }
 void core_log(const char* f, ...) { va_list a; va_start(a, f); vfprintf(stderr, f, a); fputc('\n', stderr); va_end(a); }
 _Noreturn void core_die(const char* f, ...) { va_list a; va_start(a, f); vfprintf(stderr, f, a); fputc('\n', stderr); abort(); }
 

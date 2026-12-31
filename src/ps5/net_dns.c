@@ -13,8 +13,6 @@
 #include "net.h"
 #include "threads.h"
 
-int ps5_getentropy(void* buffer, size_t n);
-
 int dns_question(uint8_t* p, int room, uint16_t id, const char* name) {
   size_t n = strlen(name);
   if (n && name[n - 1] == '.') --n;
@@ -73,7 +71,7 @@ int dns_lookup(const char* name, uint32_t* out, int max, uint32_t* ttl) {
   uint8_t q[300], a[1500];
   uint16_t id;
   int ns = host_dns_servers(servers, 2), result = LINUX_EAI_AGAIN;
-  if (ps5_getentropy(&id, sizeof id)) id = (uint16_t)host_tsc();
+  core_random(&id, sizeof id);
   int qn = dns_question(q, sizeof q, id, name);
   if (!qn) return LINUX_EAI_NONAME;
   if (ns <= 0) return LINUX_EAI_AGAIN;
