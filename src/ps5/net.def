@@ -1,31 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* sockets, name lookup, select/poll, ioctl. Kinds: OWN = our ps5_<name>, HOST = the console's function as it is,
  * DATA = our variable ps5_data_<name>, STUB = stops the program at the first call. */
-STUB(accept)                            // libcrypto
-STUB(bind)                              // rs2client, libcrypto
-STUB(connect)                           // rs2client, libcrypto
-STUB(__fdelt_chk)                       // rs2client, libcrypto
-STUB(freeaddrinfo)                      // rs2client, libcrypto
-STUB(freeifaddrs)                       // rs2client
-STUB(gai_strerror)                      // libcrypto
-STUB(getaddrinfo)                       // rs2client, libcrypto
-STUB(gethostbyname)                     // libcrypto
-STUB(getifaddrs)                        // rs2client
-STUB(getnameinfo)                       // libcrypto
-STUB(getpeername)                       // rs2client
-STUB(getsockname)                       // rs2client, libcrypto
-STUB(getsockopt)                        // rs2client, libcrypto
-STUB(if_nametoindex)                    // rs2client
-STUB(inet_ntoa)                         // rs2client
-STUB(inet_ntop)                         // rs2client
-STUB(inet_pton)                         // rs2client
-STUB(listen)                            // libcrypto
-STUB(poll)                              // rs2client
-STUB(recv)                              // rs2client
-STUB(recvfrom)                          // rs2client, libcrypto
-STUB(select)                            // rs2client, libcrypto
-STUB(send)                              // rs2client
-STUB(sendto)                            // rs2client, libcrypto
-STUB(setsockopt)                        // rs2client, libcrypto
-STUB(shutdown)                          // libcrypto
-STUB(socket)                            // rs2client, libcrypto
+OWN(accept)                             // libcrypto
+OWN(bind)                               // rs2client, libcrypto
+OWN(connect)                            // rs2client, libcrypto
+OWN(__fdelt_chk)                        // rs2client, libcrypto
+OWN(freeaddrinfo)                       // rs2client, libcrypto
+OWN(freeifaddrs)                        // rs2client
+OWN(gai_strerror)                       // libcrypto
+OWN(getaddrinfo)                        // rs2client, libcrypto
+OWN(gethostbyname)                      // libcrypto
+OWN(getifaddrs)                         // rs2client
+OWN(getnameinfo)                        // libcrypto
+OWN(getpeername)                        // rs2client
+OWN(getsockname)                        // rs2client, libcrypto
+OWN(getsockopt)                         // rs2client, libcrypto
+OWN(if_nametoindex)                     // rs2client
+OWN(inet_ntoa)                          // rs2client
+OWN(inet_ntop)                          // rs2client
+OWN(inet_pton)                          // rs2client
+OWN(ioctl)                              // rs2client, libcrypto
+OWN(listen)                             // libcrypto
+OWN(poll)                               // rs2client
+OWN(recv)                               // rs2client
+OWN(recvfrom)                           // rs2client, libcrypto
+OWN(select)                             // rs2client, libcrypto
+OWN(send)                               // rs2client
+OWN(sendto)                             // rs2client, libcrypto
+OWN(setsockopt)                         // rs2client, libcrypto
+OWN(shutdown)                           // libcrypto
+OWN(socket)                             // rs2client, libcrypto
+// not used by the client, but by test programs
+OWN(accept4)
+OWN(gethostname)
+OWN(socketpair)

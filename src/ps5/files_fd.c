@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include "files.h"
 #include "files_internal.h"
+#include "net.h"
 
 #define PATH(name, guest) char name##_buf[1024]; const char* name = files_host_path(guest, name##_buf); if (!name) return -1
 
@@ -260,6 +261,11 @@ int ps5_fcntl64(int fd, int cmd, ...) {
   void* arg = va_arg(ap, void*);
   va_end(ap);
   int n = (int)(intptr_t)arg, r;
+  if (cmd >= LINUX_F_GETFD && cmd <= LINUX_F_SETFL && is_socket(fd)) switch (cmd) { /* the console may refuse fcntl() here */
+    case LINUX_F_GETFL: r = net_get_nonblock(fd); return r < 0 ? guest_fail() : LINUX_O_RDWR | (r ? LINUX_O_NONBLOCK : 0);
+    case LINUX_F_SETFL: return net_set_nonblock(fd, !!(n & LINUX_O_NONBLOCK)) < 0 ? guest_fail() : 0;
+    default: return 0; /* close-on-exec: nothing is ever executed */
+  }
   switch (cmd) {
     case LINUX_F_DUPFD: case LINUX_F_DUPFD_CLOEXEC:
       r = fcntl(fd, cmd == LINUX_F_DUPFD ? F_DUPFD : F_DUPFD_CLOEXEC, n);
@@ -276,41 +282,6 @@ int ps5_fcntl64(int fd, int cmd, ...) {
   }
   CORE_LOG_ONCE("fcntl: command %d is not supported", cmd);
   g_errno = LINUX_EINVAL;
-  return -1;
-}
-
-/* The net area has the real one. */
-__attribute__((weak)) int ps5_net_ioctl(int fd, uint64_t request, void* arg) {
-  (void)fd; (void)arg;
-  CORE_LOG_ONCE("ioctl %#lx on a socket: no network area in this build", (unsigned long)request);
-  g_errno = LINUX_ENOSYS;
-  return -1;
-}
-int ps5_ioctl(int fd, uint64_t request, ...) {
-  va_list ap;
-  va_start(ap, request);
-  void* arg = va_arg(ap, void*);
-  va_end(ap);
-  struct stat h;
-  if (fstat(fd, &h)) return guest_fail();
-  if (S_ISSOCK(h.st_mode)) return ps5_net_ioctl(fd, request, arg);
-  switch (request) {
-    case LINUX_FIONREAD:
-      if (S_ISREG(h.st_mode) && !device_of(fd)) {
-        int64_t left = h.st_size - lseek(fd, 0, SEEK_CUR);
-        *(int*)arg = left > INT_MAX ? INT_MAX : left < 0 ? 0 : (int)left;
-        return 0;
-      }
-      break;
-    case LINUX_FIONBIO: {
-      int f = fcntl(fd, F_GETFL, 0);
-      return (int)guest_result(f < 0 ? f : fcntl(fd, F_SETFL, *(int*)arg ? f | O_NONBLOCK : f & ~O_NONBLOCK));
-    }
-    case LINUX_FIOCLEX: return (int)guest_result(fcntl(fd, F_SETFD, FD_CLOEXEC));
-    case LINUX_FIONCLEX: return (int)guest_result(fcntl(fd, F_SETFD, 0));
-    default: break;
-  }
-  g_errno = LINUX_ENOTTY;
   return -1;
 }
 

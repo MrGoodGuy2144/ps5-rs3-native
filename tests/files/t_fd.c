@@ -3,11 +3,11 @@
 #include "t.h"
 #include <dirent.h>
 #include <fcntl.h>
-#include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
-int ps5_open64(const char*, int, ...), ps5___open64_2(const char*, int), ps5_close(int), ps5_fcntl64(int, int, ...), ps5_ioctl(int, uint64_t, ...), ps5_fsync(int), ps5_ftruncate64(int, long), ps5___xstat64(int, const char*, struct stat*), ps5___lxstat64(int, const char*, struct stat*), ps5___fxstat64(int, int, struct stat*), ps5_access(const char*, int), ps5_chmod(const char*, unsigned), ps5_fchmod(int, unsigned), ps5_fchown(int, unsigned, unsigned), ps5_utimes(const char*, const struct timeval*), ps5_unlink(const char*), ps5_rmdir(const char*), ps5_remove(const char*), ps5_rename(const char*, const char*), ps5_mkdir(const char*, unsigned), ps5_mkfifo(const char*, unsigned), ps5_mkstemp64(char*), ps5_closedir(void*);
+int ps5_open64(const char*, int, ...), ps5___open64_2(const char*, int), ps5_close(int), ps5_fcntl64(int, int, ...), ps5_fsync(int), ps5_ftruncate64(int, long), ps5___xstat64(int, const char*, struct stat*), ps5___lxstat64(int, const char*, struct stat*), ps5___fxstat64(int, int, struct stat*), ps5_access(const char*, int), ps5_chmod(const char*, unsigned), ps5_fchmod(int, unsigned), ps5_fchown(int, unsigned, unsigned), ps5_utimes(const char*, const struct timeval*), ps5_unlink(const char*), ps5_rmdir(const char*), ps5_remove(const char*), ps5_rename(const char*, const char*), ps5_mkdir(const char*, unsigned), ps5_mkfifo(const char*, unsigned), ps5_mkstemp64(char*), ps5_closedir(void*);
 ssize_t ps5_read(int, void*, size_t), ps5_write(int, const void*, size_t), ps5_readlink(const char*, char*, size_t);
 long ps5_lseek64(int, long, int);
 void* ps5_opendir(const char*);
@@ -68,14 +68,18 @@ int main(void) {
   BOTH("lseek", lseek(a, 0, 9), ps5_lseek64(b, 0, 9));
   char x[5000] = {0}, y[5000] = {0};
   BOTH("read", read(a, x, 9), ps5_read(b, y, 9)); CHECK(!strcmp(x, y));
-  BOTH("FIONREAD", ioctl(a, FIONREAD, x), ps5_ioctl(b, FIONREAD, y)); CHECK(*(int*)x == *(int*)y);
-  lseek(a, 4, SEEK_SET); lseek(b, 4, SEEK_SET); BOTH("FIONREAD", ioctl(a, FIONREAD, x), ps5_ioctl(b, FIONREAD, y)); CHECK(*(int*)x == 6 && *(int*)y == 6);
+  
+  lseek(a, 4, SEEK_SET); lseek(b, 4, SEEK_SET); 
   BOTH("ftruncate", ftruncate(a, 5), ps5_ftruncate64(b, 5)); BOTH("ftruncate", ftruncate(a, -5), ps5_ftruncate64(b, -5)); BOTH("fsync", fsync(a), ps5_fsync(b));
-  BOTH("tty ioctl", ioctl(a, TCGETS, x), ps5_ioctl(b, TCGETS, y)); BOTH("FIOCLEX", ioctl(a, FIOCLEX), ps5_ioctl(b, FIOCLEX)); BOTH("GETFD", fcntl(a, F_GETFD), ps5_fcntl64(b, F_GETFD));
-  int one = 1; BOTH("FIONBIO", ioctl(a, FIONBIO, &one), ps5_ioctl(b, FIONBIO, &one)); BOTH("GETFL", fcntl(a, F_GETFL) & ~0100000, ps5_fcntl64(b, F_GETFL));
+    BOTH("GETFD", fcntl(a, F_GETFD), ps5_fcntl64(b, F_GETFD));
+  BOTH("GETFL", fcntl(a, F_GETFL) & ~0100000, ps5_fcntl64(b, F_GETFL));
   BOTH("SETFL", fcntl(a, F_SETFL, O_APPEND), ps5_fcntl64(b, F_SETFL, O_APPEND)); BOTH("GETFL", fcntl(a, F_GETFL) & ~0100000, ps5_fcntl64(b, F_GETFL));
   FDS("DUPFD", fcntl(a, F_DUPFD, 50), ps5_fcntl64(b, F_DUPFD, 50)); FDS("DUPFD_CLOEXEC", fcntl(a, F_DUPFD_CLOEXEC, 50), ps5_fcntl64(b, F_DUPFD_CLOEXEC, 50)); BOTH("DUPFD -1", fcntl(a, F_DUPFD, -1), ps5_fcntl64(b, F_DUPFD, -1));
-  BOTH("command", fcntl(a, 9999), ps5_fcntl64(b, 9999)); BOTH("bad fd", fcntl(900, F_GETFL), ps5_fcntl64(900, F_GETFL)); BOTH("bad fd", read(900, x, 1), ps5_read(900, y, 1)); BOTH("bad fd", close(900), ps5_close(900)); BOTH("bad fd", ioctl(900, FIONREAD, x), ps5_ioctl(900, FIONREAD, y));
+  BOTH("command", fcntl(a, 9999), ps5_fcntl64(b, 9999)); BOTH("bad fd", fcntl(900, F_GETFL), ps5_fcntl64(900, F_GETFL)); BOTH("bad fd", read(900, x, 1), ps5_read(900, y, 1)); BOTH("bad fd", close(900), ps5_close(900)); 
+
+  int sv[2]; if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv)) return 1;
+  CHECK(ps5_fcntl64(sv[0], F_GETFL) == O_RDWR && !ps5_fcntl64(sv[0], F_SETFL, O_RDWR | O_NONBLOCK) && ps5_fcntl64(sv[0], F_GETFL) == (O_RDWR | O_NONBLOCK)); GERR = 0; CHECK(ps5_read(sv[0], y, 1) == -1 && GERR == EAGAIN);
+  CHECK(!ps5_fcntl64(sv[0], F_SETFD, FD_CLOEXEC) && ps5_write(sv[1], "ab", 2) == 2 && ps5_read(sv[0], y, 9) == 2 && !ps5_close(sv[0]) && !ps5_close(sv[1]));
 
   /* locks as SQLite uses them: results and errors like the kernel's for one process */
   for (int i = 0; i < 20000; ++i) {

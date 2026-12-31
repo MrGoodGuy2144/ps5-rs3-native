@@ -210,7 +210,6 @@ OWN(__xpg_basename)                    // rs2client
 OWN(__xpg_strerror_r)                  // rs2client, libcrypto
 OWN(__xstat)                           // rs2client, libcrypto
 OWN(__xstat64)                         // rs2client
-OWN(ioctl)                              // rs2client, libcrypto
 
 /* Not imported by the client: names that test programs built with a newer compiler
  * and glibc use for the same functions (files_newer.c). */

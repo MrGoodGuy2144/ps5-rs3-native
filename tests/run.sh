@@ -8,7 +8,7 @@ root=$PWD/..; L=$root/build/rs3-loader; O=$root/build/tests; mkdir -p "$O"
 "$root/scripts/build.sh" || exit 1
 one() {
   p=$1; n=$(basename "${p%.*}"); d=$O/$n; mkdir -p "$d"
-  f=(-O1 -g -fPIC -pie -rdynamic -Wl,-z,now -Wl,-z,nopack-relative-relocs -Wl,-z,max-page-size=16384 -w) # no page of 16 KB may hold code and data
+  f=(-O1 -g -fPIC -pie -rdynamic -Wl,-z,now -Wl,-z,nopack-relative-relocs,-z,max-page-size=0x4000 -w)
   if [[ $p == *.cpp ]]; then g++ "${f[@]}" -static-libstdc++ -static-libgcc -o "$d/prog" "$p" -lpthread || { echo "FAIL $n (compile)"; return; }
   else gcc "${f[@]}" -o "$d/prog" "$p" -lpthread -lm || { echo "FAIL $n (compile)"; return; }; fi
   cd "$d" || return
@@ -29,7 +29,7 @@ unit() { gcc -Wall -Wextra -I"$root/src/loader" -o "$O/pageprot" pageprot_test.c
 openssl() {
   lib=$root/.local/app/squashfs-root/usr/lib; d=$O/openssl; mkdir -p "$d"
   [[ -f $lib/libssl.so.1.1 ]] || { echo "skip openssl (no unpacked client)"; return; }
-  gcc -O1 -g -fPIC -pie -w -Wl,-z,now -Wl,-z,nopack-relative-relocs -Wl,--allow-shlib-undefined -o "$d/prog" openssl_bundled.c "$lib/libssl.so.1.1" "$lib/libcrypto.so.1.1" -lpthread || { echo "FAIL openssl (compile)"; return; }
+  gcc -O1 -g -fPIC -pie -w -Wl,-z,now -Wl,-z,nopack-relative-relocs,-z,max-page-size=0x4000 -Wl,--allow-shlib-undefined -o "$d/prog" openssl_bundled.c "$lib/libssl.so.1.1" "$lib/libcrypto.so.1.1" -lpthread || { echo "FAIL openssl (compile)"; return; }
   LD_LIBRARY_PATH=$lib timeout 20 "$d/prog" >"$d/ref.out" 2>"$d/ref.err"; r=$?
   timeout 20 "$L" --allow-unlisted --trace "$d" --lib "$lib/libcrypto.so.1.1" --lib "$lib/libssl.so.1.1" "$d/prog" >"$d/ldr.out" 2>"$d/ldr.err"; a=$?
   if [[ $r == 0 && $a == 0 ]] && cmp -s "$d/ref.out" "$d/ldr.out"; then echo "ok   openssl (bundled 1.1, TLS handshake)"; else echo "FAIL openssl (normal $r, loader $a; see $d)"; fi

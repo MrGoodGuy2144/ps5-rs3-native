@@ -8,11 +8,11 @@
 #include "sqlite3.h"
 #ifdef FILES_HOOK
 void files_set_root(const char*);
-#define CALLS(X) X(open, open64) X(close, close) X(access, access) X(getcwd, getcwd) X(stat, __xstat_) X(fstat, __fxstat_) X(ftruncate, ftruncate64) X(fcntl, fcntl64) X(read, read) X(write, write) X(fchmod, fchmod) X(unlink, unlink) X(mkdir, mkdir) X(rmdir, rmdir) X(fchown, fchown) X(readlink, readlink) X(ioctl, ioctl)
+#define CALLS(X) X(open, open64) X(close, close) X(access, access) X(getcwd, getcwd) X(stat, __xstat_) X(fstat, __fxstat_) X(ftruncate, ftruncate64) X(fcntl, fcntl64) X(read, read) X(write, write) X(fchmod, fchmod) X(unlink, unlink) X(mkdir, mkdir) X(rmdir, rmdir) X(fchown, fchown) X(readlink, readlink)
 int ps5___xstat64(int, const char*, void*), ps5___fxstat64(int, int, void*);
 static int ps5___xstat_(const char* p, void* s) { return ps5___xstat64(1, p, s); }
 static int ps5___fxstat_(int fd, void* s) { return ps5___fxstat64(1, fd, s); }
-int ps5_open64(), ps5_close(), ps5_access(), ps5_ftruncate64(), ps5_fcntl64(), ps5_fchmod(), ps5_unlink(), ps5_mkdir(), ps5_rmdir(), ps5_fchown(), ps5_ioctl(); char* ps5_getcwd(); long ps5_read(), ps5_write(), ps5_readlink();
+int ps5_open64(), ps5_close(), ps5_access(), ps5_ftruncate64(), ps5_fcntl64(), ps5_fchmod(), ps5_unlink(), ps5_mkdir(), ps5_rmdir(), ps5_fchown(); char* ps5_getcwd(); long ps5_read(), ps5_write(), ps5_readlink();
 static void hook(void) { sqlite3_vfs* v = sqlite3_vfs_find(0);
 #define X(name, own) if (v->xSetSystemCall(v, #name, (sqlite3_syscall_ptr)ps5_##own)) printf("no call " #name "\n");
   CALLS(X) }

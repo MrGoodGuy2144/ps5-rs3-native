@@ -16,5 +16,3 @@ void files_flush_all(void);
 void files_reset(void);
 /* Optional: frees the thread's scratch block (guest_thread.files_private). */
 void files_thread_end(void);
-/* net area: ioctl on a socket; Linux request numbers, sets the program's errno. */
-int ps5_net_ioctl(int fd, uint64_t request, void* arg);

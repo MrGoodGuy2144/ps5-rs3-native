@@ -11,6 +11,13 @@ Read `docs/ps5-design.md` for the reasons. This page is the practical part.
 - `src/ps5/guest_thread.h`: the per-thread block, `guest_thread_enter()`, `guest_thread_leave()`,
   `guest_self()`, `guest_fail()`, `guest_result()`.
 - `src/ps5/core.h`: logging, the program's heap, direct memory, `core_import()`, `core_stub()`.
+- `src/ps5/net.h`: `is_socket()`, `net_get_nonblock()`, `net_set_nonblock()` for `fcntl` on sockets (files area).
+- Threads: mutexes, conditions, rwlocks, once and futex live inside the program's own objects (`threads_sync.c`). Stacks
+  are direct memory, used again after a thread ended. While a thread has no signal stack of its own it uses one of ours,
+  so that a stack overflow is reported. `threads_thread_ends()` and `threads_program_starts()` are called by the core.
+- `tests/progs/t_*.c` print PASS/FAIL and run four ways: normally, through the PC loader, against the console's code
+  on the PC (`tests/ps5/run_*.c`), and on the console. After adding an `OWN` to threads.def or net.def, renew
+  `tests/ps5/pc/rename_<area>.h` with `scripts/gen-rename.py`.
 - Console prototypes that the SDK headers lack go into `src/ps5/sce.h` or your own file.
 - Each `tests/ps5/<name>.c` is compiled on the PC with the sources named in its
   `sources: ... */` comment line and must print `ok ...` lines and return 0.

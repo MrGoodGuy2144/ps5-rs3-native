@@ -132,6 +132,11 @@ int bsd_rename(const char* a, const char* b) { return (int)out(rename(a, b)); }
 int bsd_mkdir(const char* p, unsigned m) { return (int)out(mkdir(p, m & 0xffff)); }
 int bsd_rmdir(const char* p) { return (int)out(rmdir(p)); }
 
+/* the net area */
+int is_socket(int fd) { struct stat s; return !fstat(fd, &s) && S_ISSOCK(s.st_mode); }
+int net_get_nonblock(int fd) { int f = (int)out(fcntl(fd, F_GETFL)); return f < 0 ? f : !!(f & O_NONBLOCK); }
+int net_set_nonblock(int fd, int on) { return (int)out(fcntl(fd, F_SETFL, on ? O_NONBLOCK : 0)); }
+
 /* FreeBSD 11: u32 number, u16 record, u8 type, u8 name length, name; records of 4 bytes */
 int bsd_getdents(int fd, char* buf, size_t n) {
   char in[8192];
