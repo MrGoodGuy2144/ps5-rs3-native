@@ -6,8 +6,8 @@
 #   --sdl: only sdl_window (needs write() and usleep() from the areas files and threads)
 set -euo pipefail
 cd "$(dirname -- "$0")/.."; out=dist/rs3-native-data; rm -rf "$out"; mkdir -p "$out/tests" build/tests
-flags=(-O1 -fno-builtin -fPIC -pie -rdynamic -Wl,-z,now -Wl,-z,nopack-relative-relocs -w)
-for p in core_self core_crash core_missing; do
+flags=(-O1 -fno-builtin -fPIC -pie -rdynamic -Wl,-z,now -Wl,-z,nopack-relative-relocs,-z,max-page-size=0x4000 -w)
+for p in core_self core_crash core_missing threads_overflow; do
   gcc "${flags[@]}" -Wl,--unresolved-symbols=ignore-all -o "$out/tests/$p" "tests/console/$p.c" -lz
 done
 # The SDL test runs for 30 seconds and wants somebody at the controller: --sdl makes it the only test.
@@ -17,8 +17,8 @@ cp tests/console/run-tests.txt "$out/run-tests.txt"
 if [[ ${1:-} == --all ]]; then
   for p in tests/progs/*; do
     n=$(basename "${p%.*}"); t=$out/tests/$n
-    if [[ $p == *.cpp ]]; then g++ -O1 -fPIC -pie -rdynamic -Wl,-z,now -Wl,-z,nopack-relative-relocs -w -static-libstdc++ -static-libgcc -o "$t" "$p" -lpthread
-    else gcc -O1 -fPIC -pie -rdynamic -Wl,-z,now -Wl,-z,nopack-relative-relocs -w -o "$t" "$p" -lpthread -lm; fi
+    if [[ $p == *.cpp ]]; then g++ -O1 -fPIC -pie -rdynamic -Wl,-z,now -Wl,-z,nopack-relative-relocs,-z,max-page-size=0x4000 -w -static-libstdc++ -static-libgcc -o "$t" "$p" -lpthread
+    else gcc -O1 -fPIC -pie -rdynamic -Wl,-z,now -Wl,-z,nopack-relative-relocs,-z,max-page-size=0x4000 -w -o "$t" "$p" -lpthread -lm; fi
     (cd "$out/tests" && timeout 20 "./$n" one "two words" >"$n.expected" 2>/dev/null) || { echo "$n fails on the PC"; exit 1; }
     echo "$n one two words" >>"$out/run-tests.txt"
   done

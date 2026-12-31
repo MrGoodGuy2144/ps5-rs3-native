@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include "core_internal.h"
 #include "loader.h"
+#include "threads.h"
 
 extern _Noreturn void enter_program(void* entry, void* stack);
 static struct { const char* path; int argc; char** argv; char** envp; const char* const* libs; int nlibs; } g_job;
@@ -33,6 +34,7 @@ static void* run(void* unused) {
   (void)unused;
   static uint8_t random_bytes[16];
   if (guest_thread_enter_slow(0)) core_die("cannot set up the program's first thread");
+  threads_program_starts();
   g_nimages = 0;
   memset(g_images, 0, sizeof g_images);
   g_guest_path = g_job.path;

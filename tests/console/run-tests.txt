@@ -3,4 +3,5 @@
 core_self
 +stop core_missing
 +crash core_crash
++crash threads_overflow
 core_self

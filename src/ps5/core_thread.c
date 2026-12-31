@@ -6,6 +6,7 @@
 #include "core_internal.h"
 #include "core_layout.h"
 #include "loader.h"
+#include "threads.h"
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static void* g_free[64]; /* blocks of ended threads, for reuse */
@@ -43,6 +44,7 @@ void guest_thread_leave(void) {
   if (!guest_thread_entered()) return;
   struct guest_thread* t = guest_self();
   core_run_thread_exit(t);
+  threads_thread_ends(); /* pthread keys */
   core_heap_thread_done();
   if (t->system_thread) pthread_setspecific(g_key, NULL);
   uint64_t base = t->host_base;
