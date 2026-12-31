@@ -41,11 +41,20 @@ decoder() {
   for f in "$root/.local/app/squashfs-root/usr/lib/libssl.so.1.1" "$L" $DECODER_EXTRA; do [[ -f $f ]] && { objdump -d --insn-width=16 -j .text "$f" | "$d/check" || { echo "FAIL x86len ($f)"; return; }; }; done >"$d/out"
   grep -q '^FAIL' "$d/out" && echo "FAIL x86len (see $d/out)" || echo "ok   x86len (against objdump)"
 }
-export -f one refuse; export L O root
-{ unit & openssl & slot & decoder & for t in \
+# The platform-neutral parts of the PS5 version: every tests/ps5/<name>.c, with the
+# sources it needs in a first-lines comment "sources: ...".
+ps5() {
+  n=$(basename "$1" .c); extra=$(sed -n 's|.*sources: \(.*\)\*/.*|\1|p' "$1"); mkdir -p "$O/ps5"
+  (cd "$root" && gcc -O1 -g -Wall -Wextra -Isrc/ps5 -Isrc/loader -o "$O/ps5/$n" "tests/$1" $extra -lpthread -lm) || { echo "FAIL ps5 $n (compile)"; return; }
+  timeout 60 "$O/ps5/$n" || echo "FAIL ps5 $n (exit $?)"
+}
+fragments() { python3 -I "$root/scripts/check-fragments.py" && echo "ok   fragments (every import exactly once)" || echo "FAIL fragments"; }
+export -f one refuse ps5; export L O root
+{ fragments & unit & openssl & slot & decoder & for t in \
     "refuse unlisted_import 'without an implementation was called: getppid'" \
     "refuse tls_initialised 'TLS has .* initialised bytes'" \
     "refuse fs0_unknown 'is used by an unknown instruction'" \
     "refuse tls_too_big 'does not fit the loader'"; do bash -c "$t" & done
+  printf '%s\n' ps5/*.c | nice -n 15 xargs -P2 -I{} bash -c 'ps5 {}' &
   printf '%s\n' progs/* | nice -n 15 xargs -P4 -I{} bash -c 'one {}'; wait; } | sort | tee "$O/result.txt"
 ! grep -q '^FAIL' "$O/result.txt"
