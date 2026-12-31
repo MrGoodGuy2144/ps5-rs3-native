@@ -1,0 +1,178 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ps5-rs3-native <noreply@invalid>
+Date: Thu, 31 Dec 2026 15:52:42 -0500
+Subject: [PATCH] Time per section, off by default, and the patch version
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gallium/ps5/ps5_screen.c           | 14 +++++++++++++
+ src/platform/ps5_agc_runtime_backend.c |  9 ++++++++
+ src/platform/ps5_fast.h                | 29 +++++++++++++++++++-------
+ 3 files changed, 45 insertions(+), 7 deletions(-)
+
+diff --git a/src/gallium/ps5/ps5_screen.c b/src/gallium/ps5/ps5_screen.c
+index 6619822..9eab369 100644
+--- a/src/gallium/ps5/ps5_screen.c
++++ b/src/gallium/ps5/ps5_screen.c
+@@ -8772,6 +8772,7 @@ ps5_texture_subdata(struct pipe_context *context,
+    unsigned format_size;
+    unsigned z;
+ 
++   PS5_TIME(UPLOAD);
+    if (!resource || !box || !data || box->depth < 1)
+       return;
+    format_size = ps5_texture_format_size(resource->format);
+@@ -10251,6 +10252,8 @@ ps5_draw_vbo_locked(struct pipe_context *base,
+    uint32_t vs_out_control = 0;
+    uint32_t vs_out_control_valid = 0;
+ 
++   PS5_TIME(CHECK);
++
+    if (submitted)
+       *submitted = false;
+ 
+@@ -10691,6 +10694,7 @@ ps5_draw_vbo_locked(struct pipe_context *base,
+       context->last_draw_status = -10;
+       return;
+    }
++   PS5_TIME_NEXT(ps5_time_CHECK, BINDINGS);
+    if (input_metadata->vertex_buffer_table_valid) {
+       uint32_t binding_mask = 0;
+       uint32_t binding_records[PIPE_MAX_ATTRIBS] = {0};
+@@ -10924,6 +10928,7 @@ ps5_draw_vbo_locked(struct pipe_context *base,
+    }
+    if (descriptor_bytes[1])
+       ps5_publish_descriptors(context, context->fs, 1, descriptor_bytes[1]);
++   PS5_TIME_NEXT(ps5_time_CHECK, STATE);
+    if (streamout_active &&
+        !ps5_prepare_streamout(
+           context, vertex_metadata, descriptor_resource, user_data,
+@@ -11426,6 +11431,7 @@ ps5_draw_vbo_locked(struct pipe_context *base,
+     * submission, but now consumes packages compiled by Gallium state. */
+    if (submitted)
+       *submitted = true;
++   PS5_TIME_NEXT(ps5_time_CHECK, COMMANDS);
+    context->last_draw_status = ps5_agc_gate2_run();
+    if (context->last_draw_status == 0) {
+       for (unsigned i = 0; i < context->framebuffer.nr_cbufs; ++i) {
+@@ -12236,6 +12242,7 @@ ps5_draw_batch_retire_one_locked(bool wait)
+ {
+    if (!ps5_inflight_count)
+       return false;
++   PS5_TIME(RETIRE);
+ #ifdef PS5_GPU_TIMER_QUERIES
+    int status = ps5_agc_gate2_batch_retire_timestamp(
+       wait, ps5_inflight[ps5_inflight_head].timestamp);
+@@ -12270,6 +12277,7 @@ ps5_draw_batch_flush_locked(void)
+ {
+    if (!ps5_deferred.owner)
+       return;
++   PS5_TIME(SUBMIT);
+    if (ps5_agc_gate2_batch_submit && ps5_agc_gate2_batch_retire) {
+       ps5_draw_batch_retire_locked(false);
+       if (ps5_inflight_count == PS5_INFLIGHT_BATCH_CAPACITY)
+@@ -12519,6 +12527,7 @@ ps5_draw_batch_drain_buffer(struct pipe_resource *base)
+ #endif
+ 
+    struct ps5_resource *buffer = (struct ps5_resource *)base;
++   PS5_TIME(SYNC);
+    simple_mtx_lock(&ps5_deferred_mutex);
+ #ifdef PS5_TRANSFER_PROFILE
+    /* Sample both endpoints under the queue mutex. A ready texture
+@@ -12611,7 +12620,10 @@ ps5_try_deferred_draw(struct pipe_context *base,
+    bool handled = false;
+    bool submitted = false;
+ 
++   PS5_TIME(DRAW);
++   PS5_TIME(LOCK);
+    simple_mtx_lock(&ps5_deferred_mutex);
++   PS5_TIME_NEXT(ps5_time_LOCK, COPY);
+    if (ps5_deferred.owner && ps5_deferred.owner != context)
+       ps5_draw_batch_flush_locked();
+    if (!ps5_agc_gate2_batch_begin || !ps5_agc_gate2_batch_end || num_draws != 1 ||
+@@ -12668,6 +12680,8 @@ ps5_try_deferred_draw(struct pipe_context *base,
+       occlusion_query->buffer = ps5_deferred.slots[slot].occlusion_buffer;
+    }
+    context->last_draw_status = 0;
++   ps5_time_leave(&ps5_time_LOCK);
++   ps5_time_LOCK.start = 0;
+    ps5_draw_vbo_locked(base, info, drawid_offset, indirect, draws, num_draws,
+                        &ps5_deferred.flush_cache, &submitted);
+    context->vertex_descriptor_table = saved[0];
+diff --git a/src/platform/ps5_agc_runtime_backend.c b/src/platform/ps5_agc_runtime_backend.c
+index 6941362..47eb26d 100644
+--- a/src/platform/ps5_agc_runtime_backend.c
++++ b/src/platform/ps5_agc_runtime_backend.c
+@@ -180,6 +180,15 @@ ps5_opengl_times(struct ps5_opengl_times *out, int on)
+    ps5_times_on = on;
+ }
+ 
++#ifndef PS5_PATCHES
++#define PS5_PATCHES "unknown"
++#endif
++const char *
++ps5_opengl_patches(void)
++{
++   return PS5_PATCHES;
++}
++
+ __attribute__((constructor)) static void
+ ps5_fast_from_environment(void)
+ {
+diff --git a/src/platform/ps5_fast.h b/src/platform/ps5_fast.h
+index bd4a3f5..12dc415 100644
+--- a/src/platform/ps5_fast.h
++++ b/src/platform/ps5_fast.h
+@@ -38,7 +38,8 @@ enum {
+ #endif
+ extern unsigned ps5_fast;       /* the bits above */
+ extern unsigned ps5_fast_clwb;  /* 1 if chosen and the CPU has it */
+-extern void ps5_opengl_set_fast(unsigned bits);
++extern void ps5_opengl_set_fast(unsigned bits); /* waits for the GPU first */
++extern const char *ps5_opengl_patches(void);
+ 
+ #define PS5_FAST(name) (ps5_fast & PS5_FAST_##name)
+ 
+@@ -65,14 +66,20 @@ static inline void ps5_publish_fence(void)
+     __asm__ volatile("sfence" : : : "memory");
+ }
+ 
+-/* CPU time per section, for the probe: two rdtsc per section, off by default. */
+-enum { PS5_TIME_DRAW, PS5_TIME_CHECK, PS5_TIME_COPY, PS5_TIME_STATE, PS5_TIME_BINDINGS,
+-       PS5_TIME_COMMANDS, PS5_TIME_SUBMIT, PS5_TIME_RETIRE, PS5_TIME_SYNC, PS5_TIME_UPLOAD,
+-       PS5_TIME_WAIT_LOCK, PS5_TIME_SECTIONS };
+-struct ps5_opengl_times { uint64_t cycles[PS5_TIME_SECTIONS], calls[PS5_TIME_SECTIONS], reused_state, full_state; };
++/* CPU time per section, for tests: off by default, then one test per section.
++ * DRAW holds all others up to COMMANDS; SUBMIT and RETIRE happen every 256 draws. */
++#define PS5_TIME_NAMES "draw call", "queue lock", "descriptor copy + pins", "checks + shader choice", \
++    "bindings", "state", "commands", "submit", "retire", "CPU access", "texture upload"
++enum { PS5_TIME_DRAW, PS5_TIME_LOCK, PS5_TIME_COPY, PS5_TIME_CHECK, PS5_TIME_BINDINGS, PS5_TIME_STATE,
++       PS5_TIME_COMMANDS, PS5_TIME_SUBMIT, PS5_TIME_RETIRE, PS5_TIME_SYNC, PS5_TIME_UPLOAD, PS5_TIME_SECTIONS };
++struct ps5_opengl_times {
++    uint64_t cycles[PS5_TIME_SECTIONS], calls[PS5_TIME_SECTIONS];
++    uint64_t reused_state, full_state; /* draws that shared, or wrote, their register tables */
++};
+ extern struct ps5_opengl_times ps5_times;
+ extern int ps5_times_on;
+-extern void ps5_opengl_times(struct ps5_opengl_times *out, int on); /* reads, resets, switches */
++/* Copies and clears the times, then turns the measurement on or off. */
++extern void ps5_opengl_times(struct ps5_opengl_times *out, int on);
+ static inline uint64_t ps5_time_begin(void) { return ps5_times_on ? __builtin_ia32_rdtsc() : 0; }
+ static inline void ps5_time_end(unsigned section, uint64_t start)
+ {
+@@ -81,4 +88,12 @@ static inline void ps5_time_end(unsigned section, uint64_t start)
+     __atomic_fetch_add(&ps5_times.cycles[section], __builtin_ia32_rdtsc() - start, __ATOMIC_RELAXED);
+     __atomic_fetch_add(&ps5_times.calls[section], 1, __ATOMIC_RELAXED);
+ }
++struct ps5_time_scope { uint64_t start; unsigned section; };
++static inline void ps5_time_leave(struct ps5_time_scope *scope) { ps5_time_end(scope->section, scope->start); }
++/* From here to the end of the block. */
++#define PS5_TIME(name) struct ps5_time_scope ps5_time_##name \
++    __attribute__((cleanup(ps5_time_leave), unused)) = {ps5_time_begin(), PS5_TIME_##name}
++/* Consecutive sections: ends the one before. */
++#define PS5_TIME_NEXT(scope, name) do { ps5_time_leave(&scope); \
++    scope.start = ps5_time_begin(); scope.section = PS5_TIME_##name; } while (0)
+ #endif
+-- 
+2.98.0
+
