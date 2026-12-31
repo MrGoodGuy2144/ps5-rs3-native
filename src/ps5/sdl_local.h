@@ -1,19 +1,14 @@
 /* Shared inside the SDL area. SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef SDL_LOCAL_H
 #define SDL_LOCAL_H
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "linux_sdl.h"
 #include "ps5_sdl.h"
 #include "sdl_console.h"
 
-/* From the core area; the stand-in only has the names. */
-#if defined(__has_include) && __has_include("guest_thread.h")
 #include "guest_thread.h"
-#else
-void guest_thread_enter(void);
-void guest_thread_leave(void);
-#endif
 
 extern const int32_t sdl_keymap[LINUX_SDL_NUM_SCANCODES];
 
@@ -53,6 +48,8 @@ int sdl_was_init(uint32_t flag);
 struct sdl_window *sdl_next_window(struct sdl_window *after);  /* NULL: the first */
 /* Logs a refused call once per text and returns -1. */
 int sdl_refuse(const char *text);
+/* pthread_create with room for the client's callbacks: the console's own default is small. */
+int sdl_thread(pthread_t *thread, void *(*run)(void *), void *argument);
 
 /* sdl_cursor.c, sdl_audio.c */
 void sdl_cursor_quit(void);

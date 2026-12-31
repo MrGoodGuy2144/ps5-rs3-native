@@ -123,5 +123,5 @@ void con_audio_close(int port) { if (port != 7) abort(); __atomic_sub_fetch(&fak
 
 /* Stand-ins for the core area; the audio test checks that the callback thread uses them. */
 __thread int fake_guest;
-void guest_thread_enter(void) { fake_guest = 1; }
+int guest_thread_enter_slow(int system_thread) { (void)system_thread; fake_guest = 1; return 0; }
 void guest_thread_leave(void) { if (!fake_guest) abort(); fake_guest = 0; }

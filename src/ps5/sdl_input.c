@@ -327,7 +327,7 @@ void sdl_input_start(void)
     sdl_input_setup();
     if (atomic_exchange(&running, 1)) return;
     con_input_open();
-    int error = pthread_create(&thread, NULL, device_thread, NULL);
+    int error = sdl_thread(&thread, device_thread, NULL);
     if (error)
     {
         atomic_store(&running, 0);

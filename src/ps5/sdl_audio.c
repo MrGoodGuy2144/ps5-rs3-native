@@ -161,7 +161,7 @@ uint32_t ps5_SDL_OpenAudioDevice(const char *name, int capture, const struct lin
     pthread_mutex_lock(&devices_lock);
     uint32_t id = 0;
     for (int i = 0; i < DEVICES && !id; i++)
-        if (!devices[i] && !pthread_create(&d->thread, NULL, audio_thread, d))
+        if (!devices[i] && !sdl_thread(&d->thread, audio_thread, d))
         {
             devices[i] = d;
             id = (uint32_t)(FIRST_ID + i);

@@ -1,4 +1,4 @@
-/* The 42 SDL functions of the client. SPDX-License-Identifier: GPL-3.0-or-later */
+/* The SDL functions of the client. SPDX-License-Identifier: GPL-3.0-or-later */
 OWN(SDL_AddEventWatch)
 OWN(SDL_CloseAudioDevice)
 OWN(SDL_CreateColorCursor)
@@ -41,3 +41,6 @@ OWN(SDL_SetWindowMinimumSize)
 OWN(SDL_ShowWindow)
 OWN(SDL_StartTextInput)
 OWN(SDL_StopTextInput)
+OWN(SDL_GL_CreateContext)
+OWN(SDL_GL_DeleteContext)
+OWN(SDL_GL_SetAttribute)

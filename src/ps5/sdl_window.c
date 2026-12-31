@@ -19,6 +19,17 @@ static char *clipboard;
 /* Real memory, in case somebody looks into the "Display". */
 static uint64_t x11_display[512];
 
+int sdl_thread(pthread_t *thread, void *(*run)(void *), void *argument)
+{
+    pthread_attr_t attributes;
+    int error = pthread_attr_init(&attributes);
+    if (error) return error;
+    pthread_attr_setstacksize(&attributes, 2u << 20);
+    error = pthread_create(thread, &attributes, run, argument);
+    pthread_attr_destroy(&attributes);
+    return error;
+}
+
 int sdl_refuse(const char *text)
 {
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;

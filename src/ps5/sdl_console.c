@@ -8,9 +8,9 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include "core.h"
 #include "sdl_console.h"
 
-int sceKernelDebugOutText(int channel, const char *text);
 int sceKernelLoadStartModule(const char *path, size_t args, const void *argp, uint32_t flags, const void *option, int *result);
 const char *sceKernelGetFsSandboxRandomWord(void);
 void *scePthreadSelf(void);
@@ -42,13 +42,9 @@ void con_log(const char *format, ...)
     char line[400];
     va_list args;
     va_start(args, format);
-    int n = vsnprintf(line, sizeof(line) - 1, format, args);
+    vsnprintf(line, sizeof(line), format, args);
     va_end(args);
-    if (n < 0) return;
-    if (n > (int)sizeof(line) - 2) n = (int)sizeof(line) - 2;
-    line[n] = '\n';
-    line[n + 1] = 0;
-    sceKernelDebugOutText(0, line);
+    core_log("%s", line);
 }
 
 uint64_t con_time_us(void)
