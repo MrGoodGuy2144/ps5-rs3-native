@@ -9,6 +9,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifndef DT_RELR /* names that FreeBSD's headers do not have */
+#define DT_RELR 36
+#endif
+#ifndef R_X86_64_JUMP_SLOT
+#define R_X86_64_JUMP_SLOT 7
+#endif
+
 #define LDR_PAGE 16384u         /* PS5 page size; also used on the PC so that it is tested */
 #define GUEST_TLS_SIZE 0xfca0u  /* PT_TLS memsz of rs2client */
 #define GUEST_TP_SLOT (-0xfca8) /* %fs offset of our copy of the thread pointer, see fsredirect.c */

@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/* pthread_*, syscall(), signals, time and sleep. Kinds: OWN = our ps5_<name>, HOST = the console's function as it is,
+ * DATA = our variable ps5_data_<name>, STUB = stops the program at the first call. */
+STUB(clock)                             // rs2client
+STUB(clock_gettime)                     // rs2client, libcrypto
+STUB(difftime)                          // rs2client
+STUB(gettimeofday)                      // rs2client, libcrypto, libssl
+STUB(gmtime)                            // rs2client
+STUB(gmtime_r)                          // rs2client, libcrypto
+STUB(kill)                              // rs2client
+STUB(localtime)                         // rs2client
+STUB(localtime_r)                       // rs2client
+STUB(mktime)                            // rs2client
+STUB(nanosleep)                         // rs2client
+STUB(pthread_attr_destroy)              // rs2client
+STUB(pthread_attr_getstacksize)         // rs2client
+STUB(pthread_attr_init)                 // rs2client
+STUB(pthread_attr_setstacksize)         // rs2client
+STUB(pthread_cond_broadcast)            // rs2client
+STUB(pthread_cond_destroy)              // rs2client
+STUB(pthread_cond_signal)               // rs2client
+STUB(pthread_cond_timedwait)            // rs2client
+STUB(pthread_cond_wait)                 // rs2client
+STUB(pthread_create)
+STUB(pthread_detach)                    // rs2client
+STUB(pthread_getspecific)               // libcrypto
+STUB(pthread_join)                      // rs2client
+STUB(__pthread_key_create)              // rs2client
+STUB(pthread_key_create)                // libcrypto
+STUB(pthread_key_delete)                // libcrypto
+STUB(pthread_mutex_destroy)             // rs2client
+STUB(pthread_mutex_init)                // rs2client
+STUB(pthread_mutex_lock)                // rs2client
+STUB(pthread_mutex_trylock)             // rs2client
+STUB(pthread_mutex_unlock)              // rs2client
+STUB(pthread_once)                      // rs2client, libcrypto
+STUB(pthread_rwlock_destroy)            // libcrypto
+STUB(pthread_rwlock_init)               // libcrypto
+STUB(pthread_rwlock_rdlock)             // libcrypto
+STUB(pthread_rwlock_unlock)             // libcrypto
+STUB(pthread_rwlock_wrlock)             // libcrypto
+STUB(pthread_self)                      // libcrypto
+STUB(pthread_setschedparam)             // rs2client
+STUB(pthread_setspecific)               // libcrypto
+STUB(raise)                             // rs2client
+STUB(sched_yield)                       // rs2client
+STUB(sigaction)                         // rs2client, libcrypto
+STUB(sigaltstack)                       // rs2client
+STUB(signal)                            // libcrypto
+STUB(sleep)                             // rs2client
+STUB(syscall)                           // rs2client, libcrypto
+STUB(time)                              // rs2client, libcrypto, libssl
+STUB(usleep)                            // rs2client

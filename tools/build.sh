@@ -124,10 +124,10 @@ ninja_begin "$build/app.ninja"
 target_compiler=$(command -v "${PS5_CLANG:-clang-18}")
 
 mapfile -d '' -t source_paths < <(
-    find "$root/$app_source_dir" -type f \( -name '*.c' -o -name '*.cc' -o -name '*.cpp' \) \
+    find "$root/$app_source_dir" -type f \( -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.S' \) \
         -print0 | sort -z
 )
-sources=()
+read -r -a sources <<< "${APP_EXTRA_SOURCES:-}"
 for source in "${source_paths[@]}"; do
     sources+=("${source#"$root/"}")
 done
@@ -190,17 +190,17 @@ fi
 
 objects=()
 for source in "${sources[@]}"; do
-    [[ $source =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*\.(c|cc|cpp)$ &&
+    [[ $source =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*\.(c|cc|cpp|S)$ &&
         -f $root/$source ]] || {
         echo "invalid source: $source" >&2; exit 2;
     }
     object="$build/obj/$source.o"
     mkdir -p "$(dirname "$object")"
-    if [[ $source == *.c ]]; then standard=-std=c11; else standard=-std=c++20; fi
+    if [[ $source == *.[cS] ]]; then standard=-std=gnu11; else standard=-std=c++20; fi
     args=("$standard" -O2 -Wall -Wextra -ffunction-sections -fdata-sections)
-    [[ $source == *.c ]] || args+=(-fno-exceptions -frtti)
+    [[ $source == *.[cS] ]] || args+=(-fno-exceptions -frtti)
     # the game finds its table parts with dynamic_cast: RTTI stays on unless APP_RTTI=0
-    [[ $source == *.c || ${APP_RTTI:-1} != 0 ]] || args+=(-fno-rtti)
+    [[ $source == *.[cS] || ${APP_RTTI:-1} != 0 ]] || args+=(-fno-rtti)
     for definition in "${definitions[@]}"; do
         [[ $definition =~ ^[A-Za-z_][A-Za-z0-9_]*(=[A-Za-z0-9_]+)?$ ]] || {
             echo "invalid compile definition: $definition" >&2; exit 2;
