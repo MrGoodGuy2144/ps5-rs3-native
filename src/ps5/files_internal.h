@@ -11,24 +11,20 @@
 #include <string.h>
 #include "core.h"
 #include "linux_files.h"
-#ifdef FILES_PC_TEST /* on the PC there is no guest thread block; tests/files/host_pc.c */
-extern int* files_test_errno(void);
-extern void** files_test_private(void);
-#define g_errno (*files_test_errno())
-#define files_private() files_test_private()
-#define guest_result(r) files_test_result(r)
-static inline int64_t files_test_result(int64_t r) { if (r == -1) g_errno = linux_errno(errno); return r; }
-#else
+#ifdef FILES_PC_TEST /* on the PC %fs is not ours; tests/files/host.c has the block */
+struct guest_thread* files_test_self(void);
+#define guest_self files_test_self
+static inline int64_t files_test_result(int64_t r) { if (r == -1) guest_self()->guest_errno = linux_errno(errno); return r; }
+#define guest_result files_test_result
+#define guest_fail() ((int)files_test_result(-1))
+#endif
 #define g_errno (guest_self()->guest_errno)
 #define files_private() (guest_self()->files_private)
-#endif
 
-/* The program's functions are named ps5_<name>. */
-#define G(name) ps5_##name
 
 /* ---- per thread: slots of files_private ---- */
 enum { FP_LOCALE, FP_CTYPE_B, FP_TOLOWER, FP_TOUPPER, FP_SCRATCH };
-struct files_scratch { char error[64], signal[64]; struct linux_tm tm; linux_mbstate mb[6]; };
+struct files_scratch { char error[64], signal[64]; linux_mbstate mb[6]; };
 struct files_scratch* files_scratch(void); /* never NULL */
 
 /* ---- characters: the C locale, never the console's ctype tables ---- */
@@ -52,10 +48,14 @@ int ps5_strncmp(const char* a, const char* b, size_t n);
 char* ps5_strchr(const char* s, int c);
 char* ps5_strrchr(const char* s, int c);
 char* ps5_strdup(const char* s);
+size_t ps5_strcspn(const char* s, const char* set);
 size_t files_strnlen(const char* s, size_t n);
 _Noreturn void files_overflow(const char* function); /* a failed _chk */
 
 /* ---- text output ---- */
+char* ps5_strstr(const char* s, const char* what);
+int ps5_strncasecmp(const char* a, const char* b, size_t n);
+
 struct sink { struct guest_file* file; char* s; size_t room; }; /* room: bytes that still fit into s */
 int files_vformat(struct sink* o, const char* fmt, va_list ap); /* characters produced, or -1 with errno */
 int ps5_vsnprintf(char* s, size_t n, const char* fmt, va_list ap);

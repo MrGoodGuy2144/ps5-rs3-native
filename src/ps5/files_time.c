@@ -1,97 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* Calendar functions: localtime, gmtime, mktime, strftime. The time zone is the
- * console's. The calendar arithmetic is musl's. */
+/* strftime with glibc's flags and widths, C locale. */
 #include "files_internal.h"
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wall"
-#pragma clang diagnostic ignored "-Wextra"
-#define __secs_to_tm static secs_to_tm
-#define __tm_to_secs static tm_to_secs
-#include "../../third_party/musl/__secs_to_tm.c"
-#include "../../third_party/musl/__year_to_secs.c"
-#include "../../third_party/musl/__month_to_secs.c"
-#include "../../third_party/musl/__tm_to_secs.c"
-#undef tm
-#pragma clang diagnostic pop
-
-/* libkernel; the same call the console's own localtime uses */
-struct timesec { int64_t t; uint32_t west_sec, dst_sec; };
-int sceKernelConvertUtcToLocaltime(int64_t utc, int64_t* local, struct timesec* info, uint64_t* dst_sec);
-
-/* Seconds east of UTC at the time t. */
-static int64_t zone_offset(int64_t t, int* dst) {
-  int64_t local = t;
-  struct timesec info = {0};
-  uint64_t dst_sec = 0;
-  int r = sceKernelConvertUtcToLocaltime(t, &local, &info, &dst_sec);
-  if (r) {
-    CORE_LOG_ONCE("the console's time zone is not available (0x%x); using UTC", (unsigned)r);
-    local = t;
-    info.dst_sec = 0;
-  }
-  *dst = !r && info.dst_sec != 0;
-  return local - t;
+__attribute__((weak)) int64_t ps5_mktime(struct linux_tm* tm); /* threads area, like localtime() */
+static int64_t seconds(const struct linux_tm* tm) {
+  struct linux_tm t = *tm;
+  if (ps5_mktime) return ps5_mktime(&t);
+  int64_t y = tm->tm_year + 1899ll; /* whole years before this one; without a time zone */
+  return ((y - 1969) * 365 + y / 4 - y / 100 + y / 400 - 477 + tm->tm_yday) * 86400 + tm->tm_hour * 3600 + tm->tm_min * 60 + tm->tm_sec - tm->tm_gmtoff;
 }
-/* The console has no zone names: "UTC", "+01", "-0330" (as the tz database does). */
-static const char* zone_name(int64_t off) {
-  static struct { int64_t off; char name[8]; } names[16];
-  static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-  if (!off) return "UTC";
-  const char* r = "???";
-  pthread_mutex_lock(&lock);
-  for (int i = 0; i < 16; ++i) {
-    if (!names[i].name[0]) {
-      int64_t a = (off < 0 ? -off : off) / 60;
-      names[i].off = off;
-      if (a % 60) ps5_snprintf(names[i].name, 8, "%c%02d%02d", off < 0 ? '-' : '+', (int)(a / 60 % 100), (int)(a % 60));
-      else ps5_snprintf(names[i].name, 8, "%c%02d", off < 0 ? '-' : '+', (int)(a / 60 % 100));
-    }
-    if (names[i].off == off) { r = names[i].name; break; }
-  }
-  pthread_mutex_unlock(&lock);
-  return r;
-}
-
-struct linux_tm* G(gmtime_r)(const int64_t* restrict t, struct linux_tm* restrict tm) {
-  if (secs_to_tm(*t, tm)) { g_errno = LINUX_EOVERFLOW; return NULL; }
-  tm->tm_isdst = 0;
-  tm->tm_gmtoff = 0;
-  tm->tm_zone = "GMT";
-  return tm;
-}
-struct linux_tm* G(localtime_r)(const int64_t* restrict t, struct linux_tm* restrict tm) {
-  int dst;
-  int64_t off = zone_offset(*t, &dst), local;
-  if (__builtin_add_overflow(*t, off, &local) || secs_to_tm(local, tm)) { g_errno = LINUX_EOVERFLOW; return NULL; }
-  tm->tm_isdst = dst;
-  tm->tm_gmtoff = off;
-  tm->tm_zone = zone_name(off);
-  return tm;
-}
-struct linux_tm* G(gmtime)(const int64_t* t) { return G(gmtime_r)(t, &files_scratch()->tm); }
-struct linux_tm* G(localtime)(const int64_t* t) { return G(localtime_r)(t, &files_scratch()->tm); }
-
-int64_t G(mktime)(struct linux_tm* tm) {
-  int64_t wall = tm_to_secs(tm);
-  int dst, want = tm->tm_isdst;
-  int64_t t = wall - zone_offset(wall, &dst); /* then once more with the offset of that moment */
-  t = wall - zone_offset(t, &dst);
-  int64_t off = zone_offset(t, &dst);
-  if (want >= 0 && dst != !!want) { /* the caller's clock ran an hour differently - if this zone has summer time at all */
-    int other;
-    (void)zone_offset(t - 182 * 86400, &other);
-    if (other == dst) (void)zone_offset(t - 91 * 86400, &other);
-    if (other == dst) (void)zone_offset(t + 91 * 86400, &other);
-    if (other != dst) t += want ? -3600 : 3600;
-  }
-  (void)off;
-  struct linux_tm r;
-  if (!G(localtime_r)(&t, &r)) return -1;
-  *tm = r;
-  return t;
-}
-double G(difftime)(int64_t a, int64_t b) { return (double)(a - b); }
 
 /* ---- strftime ---- */
 static int iso_week(const struct linux_tm* tm, int64_t* year) {
@@ -171,7 +88,7 @@ static void format(struct out* o, const char* f, const struct linux_tm* tm, void
       case 'w': v = tm->tm_wday; digits = 1; break;
       case 'U': v = (tm->tm_yday - tm->tm_wday + 7) / 7; digits = 2; break;
       case 'W': v = (tm->tm_yday - (tm->tm_wday + 6) % 7 + 7) / 7; digits = 2; break;
-      case 's': { struct linux_tm t = *tm; v = G(mktime)(&t); digits = 1; negative_ok = 1; break; }
+      case 's': v = seconds(tm); digits = 1; negative_ok = 1; break;
       case 'z': {
         if (tm->tm_isdst < 0) continue;
         int64_t m = tm->tm_gmtoff / 60;
@@ -217,18 +134,18 @@ static void format(struct out* o, const char* f, const struct linux_tm* tm, void
     }
   }
 }
-size_t G(__strftime_l)(char* restrict s, size_t n, const char* restrict f, const struct linux_tm* restrict tm, void* loc) {
+size_t ps5___strftime_l(char* restrict s, size_t n, const char* restrict f, const struct linux_tm* restrict tm, void* loc) {
   struct out o = {s, n, 0};
   format(&o, f, tm, loc, 0);
   if (o.at >= n) { if (n) s[n - 1] = 0; g_errno = LINUX_ERANGE; return 0; }
   s[o.at] = 0;
   return o.at;
 }
-size_t G(strftime)(char* restrict s, size_t n, const char* restrict f, const struct linux_tm* restrict tm) {
-  return G(__strftime_l)(s, n, f, tm, (void*)-1);
+size_t ps5_strftime(char* restrict s, size_t n, const char* restrict f, const struct linux_tm* restrict tm) {
+  return ps5___strftime_l(s, n, f, tm, (void*)-1);
 }
 /* Through the narrow one; all names and formats here are ASCII, the rest is UTF-8 on the way. */
-size_t G(__wcsftime_l)(int32_t* restrict s, size_t n, const int32_t* restrict f, const struct linux_tm* restrict tm, void* loc) {
+size_t ps5___wcsftime_l(int32_t* restrict s, size_t n, const int32_t* restrict f, const struct linux_tm* restrict tm, void* loc) {
   size_t len = 0, made = 0, room = 0;
   while (f[len]) ++len;
   if (__builtin_mul_overflow(n, 4, &room) || !n) return 0;
@@ -238,7 +155,7 @@ size_t G(__wcsftime_l)(int32_t* restrict s, size_t n, const int32_t* restrict f,
   char *p = narrow, *text = narrow + len * 4 + 1;
   for (size_t i = 0; i < len; ++i) p += utf8_encode((unsigned char*)p, (uint32_t)f[i]);
   *p = 0;
-  size_t got = G(__strftime_l)(text, room, narrow, tm, loc);
+  size_t got = ps5___strftime_l(text, room, narrow, tm, loc);
   for (size_t i = 0; i < got && made < n;) {
     uint32_t c;
     int k = utf8_decode(&c, (unsigned char*)text + i, got - i);

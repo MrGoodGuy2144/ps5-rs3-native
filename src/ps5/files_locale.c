@@ -30,13 +30,13 @@ static void* loc_slot(int slot, const void* table) {
   *p = (void*)table;
   return p;
 }
-const uint16_t** G(__ctype_b_loc)(void) { return loc_slot(FP_CTYPE_B, table_b + 128); }
-const int32_t** G(__ctype_tolower_loc)(void) { return loc_slot(FP_TOLOWER, table_lower + 128); }
-const int32_t** G(__ctype_toupper_loc)(void) { return loc_slot(FP_TOUPPER, table_upper + 128); }
-int G(tolower)(int c) { return c >= -128 && c < 256 ? table_lower[c + 128] : c; }
-int G(toupper)(int c) { return c >= -128 && c < 256 ? table_upper[c + 128] : c; }
-int G(isspace)(int c) { return table_b[c + 128] & SPACE; }
-int G(isblank)(int c) { return table_b[c + 128] & BLANK; }
+const uint16_t** ps5___ctype_b_loc(void) { return loc_slot(FP_CTYPE_B, table_b + 128); }
+const int32_t** ps5___ctype_tolower_loc(void) { return loc_slot(FP_TOLOWER, table_lower + 128); }
+const int32_t** ps5___ctype_toupper_loc(void) { return loc_slot(FP_TOUPPER, table_upper + 128); }
+int ps5_tolower(int c) { return c >= -128 && c < 256 ? table_lower[c + 128] : c; }
+int ps5_toupper(int c) { return c >= -128 && c < 256 ? table_upper[c + 128] : c; }
+int ps5_isspace(int c) { return table_b[c + 128] & SPACE; }
+int ps5_isblank(int c) { return table_b[c + 128] & BLANK; }
 
 /* ---- locale objects ---- */
 enum { LC_CTYPE_ = 0, LC_ALL_ = 6, CATEGORIES = 13, ALL_MASK = 0x1fbf };
@@ -66,7 +66,7 @@ static const char* known_name(const char* s, int category) {
     if (!s || !*s) s = core_getenv("LANG");
     if (!s || !*s) return name_c;
     /* there are no language locales here: keep at least the character set */
-    if (G(strstr)(s, "UTF-8") || G(strstr)(s, "utf8") || G(strstr)(s, "UTF8") || G(strstr)(s, "utf-8")) return name_utf8;
+    if (ps5_strstr(s, "UTF-8") || ps5_strstr(s, "utf8") || ps5_strstr(s, "UTF8") || ps5_strstr(s, "utf-8")) return name_utf8;
     return name_c;
   }
   if (!ps5_strcmp(s, "C") || !ps5_strcmp(s, "POSIX")) return name_c;
@@ -82,7 +82,7 @@ static int parse(const char* s, int mask, const char* out[CATEGORIES]) {
     if (!(mask >> i & 1)) continue;
     if (ps5_strchr(s, '=')) {
       char one[32];
-      const char* p = G(strstr)(s, label[i]);
+      const char* p = ps5_strstr(s, label[i]);
       if (!p) return -1;
       p += ps5_strlen(label[i]);
       const char* e = ps5_strchr(p, ';');
@@ -96,7 +96,7 @@ static int parse(const char* s, int mask, const char* out[CATEGORIES]) {
   return 0;
 }
 
-void* G(__newlocale)(int mask, const char* name, struct linux_locale* base) {
+void* ps5___newlocale(int mask, const char* name, struct linux_locale* base) {
   if (mask == 1 << LC_ALL_) mask = ALL_MASK;
   if (!name || (mask & ~ALL_MASK)) { g_errno = LINUX_EINVAL; return NULL; }
   struct linux_locale l = base ? *base : locale_c;
@@ -111,22 +111,22 @@ void* G(__newlocale)(int mask, const char* name, struct linux_locale* base) {
   if (base) *base = l;
   return base;
 }
-void G(__freelocale)(struct linux_locale* l) { if (l != &locale_c && l != &locale_utf8 && l != &global && l != GLOBAL_HANDLE) ps5_free(l); }
-void* G(__duplocale)(struct linux_locale* l) {
+void ps5___freelocale(struct linux_locale* l) { if (l != &locale_c && l != &locale_utf8 && l != &global && l != GLOBAL_HANDLE) ps5_free(l); }
+void* ps5___duplocale(struct linux_locale* l) {
   if (l == &locale_c || l == &locale_utf8) return l;
   if (l == GLOBAL_HANDLE) l = &global;
   struct linux_locale* n = ps5_malloc(sizeof *n);
   if (n) *n = *l;
   return n;
 }
-void* G(__uselocale)(struct linux_locale* l) {
+void* ps5___uselocale(struct linux_locale* l) {
   void** slot = &files_private()[FP_LOCALE];
   void* old = *slot ? *slot : GLOBAL_HANDLE;
   if (l) *slot = l == GLOBAL_HANDLE ? NULL : l;
   return old;
 }
 
-char* G(setlocale)(int category, const char* name) {
+char* ps5_setlocale(int category, const char* name) {
   static char all[512]; /* like glibc, valid until the next call */
   if (category < 0 || category >= CATEGORIES) { g_errno = LINUX_EINVAL; return NULL; }
   int mask = category == LC_ALL_ ? ALL_MASK : 1 << category;
@@ -146,13 +146,13 @@ char* G(setlocale)(int category, const char* name) {
   return all;
 }
 
-struct linux_lconv* G(localeconv)(void) {
+struct linux_lconv* ps5_localeconv(void) {
 #define E (char*)""
 #define NONE CHAR_MAX
   static struct linux_lconv c = {(char*)".", E, E, E, E, E, E, E, E, E, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE};
   return &c;
 }
-size_t G(__ctype_get_mb_cur_max)(void) { return files_is_utf8() ? 6 : 1; }
+size_t ps5___ctype_get_mb_cur_max(void) { return files_is_utf8() ? 6 : 1; }
 
 /* ---- nl_langinfo_l: item = category << 16 | index ---- */
 #define DAYS(X) X("Sun") X("Mon") X("Tue") X("Wed") X("Thu") X("Fri") X("Sat") \
@@ -160,7 +160,7 @@ size_t G(__ctype_get_mb_cur_max)(void) { return files_is_utf8() ? 6 : 1; }
 #define MONTHS(X) X("Jan") X("Feb") X("Mar") X("Apr") X("May") X("Jun") X("Jul") X("Aug") X("Sep") X("Oct") X("Nov") X("Dec") \
   X("January") X("February") X("March") X("April") X("May") X("June") X("July") X("August") X("September") X("October") X("November") X("December")
 #define FORMATS(X) X("AM") X("PM") X("%a %b %e %H:%M:%S %Y") X("%m/%d/%y") X("%H:%M:%S") X("%I:%M:%S %p")
-char* G(__nl_langinfo_l)(int item, struct linux_locale* l) {
+char* ps5___nl_langinfo_l(int item, struct linux_locale* l) {
 #define NARROW(s) s,
 #define WIDE(s) L##s,
   static const char* const time[] = {DAYS(NARROW) MONTHS(NARROW) FORMATS(NARROW) "", "", "", "", "", ""}; /* then the ERA items */

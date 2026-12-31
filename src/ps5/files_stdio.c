@@ -46,8 +46,8 @@ static void unlock(struct guest_file* g) {
   __atomic_store_n(&g->owner, NULL, __ATOMIC_RELAXED);
   pthread_mutex_unlock(&g->mutex);
 }
-void G(flockfile)(struct guest_file* g) { lock(g); }
-void G(funlockfile)(struct guest_file* g) { unlock(g); }
+void ps5_flockfile(struct guest_file* g) { lock(g); }
+void ps5_funlockfile(struct guest_file* g) { unlock(g); }
 
 /* ---- buffer ---- */
 static int ready(struct guest_file* g) { /* decides the mode and gets the memory */
@@ -138,9 +138,9 @@ static int fill(struct guest_file* g) { /* 0 = there is something to read now */
 static int get(struct guest_file* g) { return unread(g) || !fill(g) ? *g->f.read_ptr++ : LINUX_EOF; }
 
 /* ---- reading ---- */
-int G(fgetc)(struct guest_file* g) { lock(g); int c = get(g); unlock(g); return c; }
-int G(__uflow)(struct guest_file* g) { return G(fgetc)(g); }
-int G(getc)(struct guest_file* g) { return G(fgetc)(g); }
+int ps5_fgetc(struct guest_file* g) { lock(g); int c = get(g); unlock(g); return c; }
+int ps5___uflow(struct guest_file* g) { return ps5_fgetc(g); }
+int ps5_getc(struct guest_file* g) { return ps5_fgetc(g); }
 
 static size_t read_some(struct guest_file* g, char* p, size_t n) {
   size_t done = 0;
@@ -167,7 +167,7 @@ static size_t item_bytes(size_t size, size_t n) {
 }
 static size_t items(size_t done, size_t bytes, size_t size, size_t n) { return done == bytes ? n : done / size; }
 
-size_t G(fread)(void* restrict p, size_t size, size_t n, struct guest_file* restrict g) {
+size_t ps5_fread(void* restrict p, size_t size, size_t n, struct guest_file* restrict g) {
   size_t bytes = item_bytes(size, n);
   if (!bytes) return 0;
   lock(g);
@@ -175,11 +175,11 @@ size_t G(fread)(void* restrict p, size_t size, size_t n, struct guest_file* rest
   unlock(g);
   return items(done, bytes, size, n);
 }
-size_t G(__fread_chk)(void* restrict p, size_t room, size_t size, size_t n, struct guest_file* restrict g) {
+size_t ps5___fread_chk(void* restrict p, size_t room, size_t size, size_t n, struct guest_file* restrict g) {
   if (item_bytes(size, n) > room) files_overflow("fread");
-  return G(fread)(p, size, n, g);
+  return ps5_fread(p, size, n, g);
 }
-char* G(fgets)(char* restrict s, int n, struct guest_file* restrict g) {
+char* ps5_fgets(char* restrict s, int n, struct guest_file* restrict g) {
   if (n <= 0) return NULL;
   if (n == 1) { *s = 0; return s; }
   lock(g);
@@ -212,7 +212,7 @@ static int unget(struct guest_file* g, const uint8_t* s, size_t n) {
   g->f.flags &= ~LINUX_IO_EOF;
   return 0;
 }
-int G(ungetc)(int c, struct guest_file* g) {
+int ps5_ungetc(int c, struct guest_file* g) {
   if (c == LINUX_EOF) return c;
   uint8_t b = (uint8_t)c;
   lock(g);
@@ -285,7 +285,7 @@ int files_file_vprintf(void* file, const char* fmt, va_list ap) {
   unlock(g);
   return r;
 }
-size_t G(fwrite)(const void* restrict p, size_t size, size_t n, struct guest_file* restrict g) {
+size_t ps5_fwrite(const void* restrict p, size_t size, size_t n, struct guest_file* restrict g) {
   size_t bytes = item_bytes(size, n);
   if (!bytes) return 0;
   lock(g);
@@ -293,22 +293,22 @@ size_t G(fwrite)(const void* restrict p, size_t size, size_t n, struct guest_fil
   unlock(g);
   return items(done, bytes, size, n);
 }
-int G(fputs)(const char* restrict s, struct guest_file* restrict g) {
+int ps5_fputs(const char* restrict s, struct guest_file* restrict g) {
   size_t n = ps5_strlen(s);
   lock(g);
   int r = to_write(g) || put_bytes(g, s, n) != n ? LINUX_EOF : 1;
   unlock(g);
   return r;
 }
-int G(fputc)(int c, struct guest_file* g) {
+int ps5_fputc(int c, struct guest_file* g) {
   char b = (char)c;
   lock(g);
   int r = put_bytes(g, &b, 1) == 1 ? (uint8_t)b : LINUX_EOF;
   unlock(g);
   return r;
 }
-int G(putc)(int c, struct guest_file* g) { return G(fputc)(c, g); }
-void G(perror)(const char* s) {
+int ps5_putc(int c, struct guest_file* g) { return ps5_fputc(c, g); }
+void ps5_perror(const char* s) {
   char tmp[64];
   const char* text = files_strerror(g_errno);
   if (!text) { ps5_snprintf(tmp, sizeof tmp, "Unknown error %d", g_errno); text = tmp; }
@@ -316,7 +316,7 @@ void G(perror)(const char* s) {
 }
 
 /* ---- wide characters, converted in the current locale ---- */
-uint32_t G(fgetwc)(struct guest_file* g) {
+uint32_t ps5_fgetwc(struct guest_file* g) {
   int32_t wc;
   uint32_t r = LINUX_WEOF;
   lock(g);
@@ -335,8 +335,8 @@ uint32_t G(fgetwc)(struct guest_file* g) {
   unlock(g);
   return r;
 }
-uint32_t G(getwc)(struct guest_file* g) { return G(fgetwc)(g); }
-uint32_t G(putwc)(int32_t wc, struct guest_file* g) {
+uint32_t ps5_getwc(struct guest_file* g) { return ps5_fgetwc(g); }
+uint32_t ps5_putwc(int32_t wc, struct guest_file* g) {
   char b[8];
   lock(g);
   size_t n = ps5_wcrtomb(b, wc, NULL);
@@ -345,7 +345,7 @@ uint32_t G(putwc)(int32_t wc, struct guest_file* g) {
   unlock(g);
   return r;
 }
-uint32_t G(ungetwc)(uint32_t wc, struct guest_file* g) {
+uint32_t ps5_ungetwc(uint32_t wc, struct guest_file* g) {
   char b[8];
   if (wc == LINUX_WEOF) return wc;
   lock(g);
@@ -383,17 +383,17 @@ static int seek(struct guest_file* g, int64_t off, int whence) {
   g->f.flags &= ~LINUX_IO_EOF;
   return 0;
 }
-int64_t G(ftello64)(struct guest_file* g) { lock(g); int64_t r = tell(g); unlock(g); return r; }
-int64_t G(ftell)(struct guest_file* g) { return G(ftello64)(g); }
-int G(fseeko64)(struct guest_file* g, int64_t off, int whence) { lock(g); int r = seek(g, off, whence); unlock(g); return r; }
-int G(fseek)(struct guest_file* g, int64_t off, int whence) { return G(fseeko64)(g, off, whence); }
-void G(rewind)(struct guest_file* g) { lock(g); seek(g, 0, SEEK_SET); g->f.flags &= ~LINUX_IO_ERR; unlock(g); }
+int64_t ps5_ftello64(struct guest_file* g) { lock(g); int64_t r = tell(g); unlock(g); return r; }
+int64_t ps5_ftell(struct guest_file* g) { return ps5_ftello64(g); }
+int ps5_fseeko64(struct guest_file* g, int64_t off, int whence) { lock(g); int r = seek(g, off, whence); unlock(g); return r; }
+int ps5_fseek(struct guest_file* g, int64_t off, int whence) { return ps5_fseeko64(g, off, whence); }
+void ps5_rewind(struct guest_file* g) { lock(g); seek(g, 0, SEEK_SET); g->f.flags &= ~LINUX_IO_ERR; unlock(g); }
 
 /* ---- state ---- */
-int G(feof)(struct guest_file* g) { return !!(g->f.flags & LINUX_IO_EOF); }
-int G(ferror)(struct guest_file* g) { return !!(g->f.flags & LINUX_IO_ERR); }
-void G(clearerr)(struct guest_file* g) { lock(g); g->f.flags &= ~(LINUX_IO_EOF | LINUX_IO_ERR); unlock(g); }
-int G(fileno)(struct guest_file* g) {
+int ps5_feof(struct guest_file* g) { return !!(g->f.flags & LINUX_IO_EOF); }
+int ps5_ferror(struct guest_file* g) { return !!(g->f.flags & LINUX_IO_ERR); }
+void ps5_clearerr(struct guest_file* g) { lock(g); g->f.flags &= ~(LINUX_IO_EOF | LINUX_IO_ERR); unlock(g); }
+int ps5_fileno(struct guest_file* g) {
   if (g->f.fileno < 0) { g_errno = LINUX_EBADF; return -1; }
   return g->f.fileno;
 }
@@ -407,7 +407,7 @@ static int sync_file(struct guest_file* g) {
   }
   return 0;
 }
-int G(fflush)(struct guest_file* g) {
+int ps5_fflush(struct guest_file* g) {
   int r = 0;
   if (g) { lock(g); r = sync_file(g); unlock(g); return r; }
   pthread_mutex_lock(&all_lock);
@@ -435,7 +435,7 @@ static void free_buffer(struct guest_file* g) {
   g->f.read_ptr = g->f.read_end = g->f.read_base = NULL;
   g->f.write_ptr = g->f.write_end = g->f.write_base = NULL;
 }
-int G(setvbuf)(struct guest_file* restrict g, char* restrict buf, int mode, size_t n) {
+int ps5_setvbuf(struct guest_file* restrict g, char* restrict buf, int mode, size_t n) {
   (void)buf; /* we always use our own memory */
   if ((unsigned)mode > LINUX_IONBF) { g_errno = LINUX_EINVAL; return -1; }
   lock(g);
@@ -448,7 +448,7 @@ int G(setvbuf)(struct guest_file* restrict g, char* restrict buf, int mode, size
   unlock(g);
   return r;
 }
-void G(setbuf)(struct guest_file* restrict g, char* restrict buf) { G(setvbuf)(g, buf, buf ? LINUX_IOFBF : LINUX_IONBF, 8192); }
+void ps5_setbuf(struct guest_file* restrict g, char* restrict buf) { ps5_setvbuf(g, buf, buf ? LINUX_IOFBF : LINUX_IONBF, 8192); }
 
 /* ---- open and close ---- */
 static int parse_mode(const char* m, int* flags) {
@@ -486,7 +486,7 @@ static struct guest_file* make(int fd, int flags) {
   pthread_mutex_unlock(&all_lock);
   return g;
 }
-struct guest_file* G(fopen64)(const char* restrict path, const char* restrict mode) {
+struct guest_file* ps5_fopen64(const char* restrict path, const char* restrict mode) {
   int flags;
   if (parse_mode(mode, &flags)) return NULL;
   int fd = ps5_open64(path, flags, 0666);
@@ -496,8 +496,8 @@ struct guest_file* G(fopen64)(const char* restrict path, const char* restrict mo
   else if (g->append && g->can_read) ps5_lseek64(fd, 0, SEEK_END); /* glibc starts "a+" at the end */
   return g;
 }
-struct guest_file* G(fopen)(const char* restrict path, const char* restrict mode) { return G(fopen64)(path, mode); }
-struct guest_file* G(fdopen)(int fd, const char* mode) {
+struct guest_file* ps5_fopen(const char* restrict path, const char* restrict mode) { return ps5_fopen64(path, mode); }
+struct guest_file* ps5_fdopen(int fd, const char* mode) {
   int flags, have;
   if (parse_mode(mode, &flags)) return NULL;
   if ((have = ps5_fcntl64(fd, LINUX_F_GETFL, 0)) < 0) return NULL;
@@ -511,7 +511,7 @@ static void free_all(struct guest_file* g) {
   g->rd.count = 0;
   if (g->remove_path) { ps5_unlink(g->remove_path); ps5_free(g->remove_path); g->remove_path = NULL; }
 }
-int G(fclose)(struct guest_file* g) {
+int ps5_fclose(struct guest_file* g) {
   if (!g->fixed) {
     pthread_mutex_lock(&all_lock);
     if (g->prev) g->prev->next = g->next; else all = g->next;
@@ -531,9 +531,9 @@ int G(fclose)(struct guest_file* g) {
   ps5_free(g);
   return r;
 }
-struct guest_file* G(freopen64)(const char* restrict path, const char* restrict mode, struct guest_file* restrict g) {
+struct guest_file* ps5_freopen64(const char* restrict path, const char* restrict mode, struct guest_file* restrict g) {
   int flags, fd = -1, old = g->f.fileno;
-  if (parse_mode(mode, &flags)) { G(fclose)(g); g_errno = LINUX_EINVAL; return NULL; }
+  if (parse_mode(mode, &flags)) { ps5_fclose(g); g_errno = LINUX_EINVAL; return NULL; }
   lock(g);
   sync_file(g);
   free_all(g);
@@ -553,11 +553,11 @@ struct guest_file* G(freopen64)(const char* restrict path, const char* restrict 
   if (fd >= 0) { g->f.fileno = fd; set_mode(g, flags); }
   unlock(g);
   if (fd >= 0) return g;
-  G(fclose)(g);
+  ps5_fclose(g);
   g_errno = e;
   return NULL;
 }
-struct guest_file* G(tmpfile64)(void) {
+struct guest_file* ps5_tmpfile64(void) {
   char path[] = "/tmp/tmpf-XXXXXX";
   int fd = ps5_mkstemp64(path);
   if (fd < 0) return NULL;
@@ -568,11 +568,24 @@ struct guest_file* G(tmpfile64)(void) {
   return g;
 }
 
-/* ---- there are no other processes ---- */
-struct guest_file* G(popen)(const char* command, const char* mode) {
-  (void)mode;
-  core_log("refused popen(%.80s)", command ? command : "");
-  g_errno = LINUX_ENOSYS;
-  return NULL;
+/* Before another program is started in this process (tests): the standard files as new. */
+void files_reset(void) {
+  for (int i = 0; i < 3; ++i) {
+    struct guest_file* g = &std[i];
+    free_buffer(g);
+    g->rd.count = 0;
+    g->f.flags = (int)LINUX_IO_MAGIC;
+    g->f.fileno = i;
+    g->mode = i == 2 ? LINUX_IONBF : -1;
+    g->can_read = i == 0;
+    g->can_write = i > 0;
+    g->append = 0;
+    g->owner = NULL;
+    g->depth = 0;
+    pthread_mutex_init(&g->mutex, NULL);
+  }
+  std[0].prev = NULL; /* files that the last program left open are forgotten */
+  std[2].next = NULL;
+  all = &std[0];
+  pthread_mutex_init(&all_lock, NULL);
 }
-int G(pclose)(struct guest_file* g) { (void)g; core_log("refused pclose()"); g_errno = LINUX_ECHILD; return -1; }

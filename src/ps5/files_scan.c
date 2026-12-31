@@ -5,6 +5,13 @@
 #include "files_internal.h"
 #include <float.h>
 #include <math.h>
+/* the SDK's macros use _Generic and warn */
+#undef isfinite
+#undef isnan
+#undef signbit
+#define isfinite(x) __builtin_isfinite(x)
+#define isnan(x) __builtin_isnan(x)
+#define signbit(x) __builtin_signbit(x)
 #undef errno
 #define errno g_errno
 #undef isspace
@@ -24,6 +31,8 @@
 #define fabsl __builtin_fabsl
 #define fmodl m_fmodl
 #define scalbnl m_scalbnl
+#undef scalbn
+#define scalbn m_scalbnl
 static long double m_scalbnl(long double, int);
 static long double m_fmodl(long double, long double);
 #include "../../third_party/musl/scalbnl.c"
@@ -43,11 +52,11 @@ static long double to_float(const char* s, char** end, int precision) {
   if (end) *end = (char*)s + shcnt(&f);
   return y;
 }
-float G(strtof)(const char* restrict s, char** restrict end) { return (float)to_float(s, end, 0); }
-double G(strtod)(const char* restrict s, char** restrict end) { return (double)to_float(s, end, 1); }
-float G(__strtof_l)(const char* restrict s, char** restrict end, void* l) { (void)l; return G(strtof)(s, end); }
-double G(__strtod_l)(const char* restrict s, char** restrict end, void* l) { (void)l; return G(strtod)(s, end); }
-long double G(strtold_l)(const char* restrict s, char** restrict end, void* l) { (void)l; return to_float(s, end, 2); }
+float ps5_strtof(const char* restrict s, char** restrict end) { return (float)to_float(s, end, 0); }
+double ps5_strtod(const char* restrict s, char** restrict end) { return (double)to_float(s, end, 1); }
+float ps5___strtof_l(const char* restrict s, char** restrict end, void* l) { (void)l; return ps5_strtof(s, end); }
+double ps5___strtod_l(const char* restrict s, char** restrict end, void* l) { (void)l; return ps5_strtod(s, end); }
+long double ps5_strtold_l(const char* restrict s, char** restrict end, void* l) { (void)l; return to_float(s, end, 2); }
 
 /* ---- strtol family ---- */
 static uint64_t to_int(const char* s, char** end, int base, uint64_t limit) {
@@ -58,10 +67,10 @@ static uint64_t to_int(const char* s, char** end, int base, uint64_t limit) {
   if (end) *end = (char*)s + shcnt(&f);
   return y;
 }
-int64_t G(strtol)(const char* restrict s, char** restrict end, int base) { return (int64_t)to_int(s, end, base, 0ull + LLONG_MIN); }
-uint64_t G(strtoul)(const char* restrict s, char** restrict end, int base) { return to_int(s, end, base, ULLONG_MAX); }
-int64_t G(strtoll)(const char* restrict s, char** restrict end, int base) { return G(strtol)(s, end, base); }
-uint64_t G(strtoull)(const char* restrict s, char** restrict end, int base) { return G(strtoul)(s, end, base); }
+int64_t ps5_strtol(const char* restrict s, char** restrict end, int base) { return (int64_t)to_int(s, end, base, 0ull + LLONG_MIN); }
+uint64_t ps5_strtoul(const char* restrict s, char** restrict end, int base) { return to_int(s, end, base, ULLONG_MAX); }
+int64_t ps5_strtoll(const char* restrict s, char** restrict end, int base) { return ps5_strtol(s, end, base); }
+uint64_t ps5_strtoull(const char* restrict s, char** restrict end, int base) { return ps5_strtoul(s, end, base); }
 
 /* ---- sscanf ---- */
 enum { SIZE_hh = -2, SIZE_h, SIZE_def, SIZE_l, SIZE_L, SIZE_ll };
@@ -150,7 +159,7 @@ int files_vsscanf(const char* s, const char* fmt, va_list ap) {
       if (t != '[') {
         ps5_memset(set, 1, sizeof set);
         set[0] = 0;
-        if (t == 's') { ps5_memset(set + 1 + '\t', 0, 5); set[1 + ' '] = 0; }
+        if (t == 's') { ps5_memset(&set[1 + '\t'], 0, 5); set[1 + ' '] = 0; }
       }
       const unsigned char* from = f->rpos;
       int c;
@@ -209,7 +218,7 @@ int files_vsscanf(const char* s, const char* fmt, va_list ap) {
 input_fail:
   return matches ? matches : LINUX_EOF;
 }
-int G(__isoc99_sscanf)(const char* restrict s, const char* restrict fmt, ...) {
+int ps5___isoc99_sscanf(const char* restrict s, const char* restrict fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
   int r = files_vsscanf(s, fmt, ap);

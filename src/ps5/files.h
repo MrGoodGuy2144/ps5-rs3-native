@@ -12,6 +12,8 @@ extern const char* g_guest_path;              /* core: the program's own path, f
 const char* files_host_path(const char* guest, char out[1024]);
 /* At exit: writes out all buffered FILE data. Never blocks for long. */
 void files_flush_all(void);
+/* Before another program starts in this process: stdin, stdout and stderr as new. */
+void files_reset(void);
 /* Optional: frees the thread's scratch block (guest_thread.files_private). */
 void files_thread_end(void);
 /* net area: ioctl on a socket; Linux request numbers, sets the program's errno. */

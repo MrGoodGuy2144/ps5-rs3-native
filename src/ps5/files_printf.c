@@ -7,6 +7,13 @@
 #include "files_internal.h"
 #include <float.h>
 #include <math.h>
+/* the SDK's macros use _Generic and warn */
+#undef isfinite
+#undef isnan
+#undef signbit
+#define isfinite(x) __builtin_isfinite(x)
+#define isnan(x) __builtin_isnan(x)
+#define signbit(x) __builtin_signbit(x)
 #undef errno
 #define errno g_errno
 #undef isdigit
@@ -755,19 +762,19 @@ int ps5_snprintf(char* s, size_t n, const char* fmt, ...) {
   va_end(ap);
   return r;
 }
-int G(__vsnprintf_chk)(char* s, size_t n, int flag, size_t room, const char* fmt, va_list ap) {
+int ps5___vsnprintf_chk(char* s, size_t n, int flag, size_t room, const char* fmt, va_list ap) {
   (void)flag;
   if (n > room) files_overflow("vsnprintf");
   return ps5_vsnprintf(s, n, fmt, ap);
 }
-int G(__snprintf_chk)(char* s, size_t n, int flag, size_t room, const char* fmt, ...) {
+int ps5___snprintf_chk(char* s, size_t n, int flag, size_t room, const char* fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
-  int r = G(__vsnprintf_chk)(s, n, flag, room, fmt, ap);
+  int r = ps5___vsnprintf_chk(s, n, flag, room, fmt, ap);
   va_end(ap);
   return r;
 }
-int G(__sprintf_chk)(char* s, int flag, size_t room, const char* fmt, ...) {
+int ps5___sprintf_chk(char* s, int flag, size_t room, const char* fmt, ...) {
   (void)flag;
   va_list ap;
   va_start(ap, fmt);
@@ -776,7 +783,7 @@ int G(__sprintf_chk)(char* s, int flag, size_t room, const char* fmt, ...) {
   if (r >= 0 && (size_t)r >= room) files_overflow("sprintf");
   return r;
 }
-int G(__fprintf_chk)(void* f, int flag, const char* fmt, ...) {
+int ps5___fprintf_chk(void* f, int flag, const char* fmt, ...) {
   (void)flag;
   va_list ap;
   va_start(ap, fmt);
@@ -785,7 +792,7 @@ int G(__fprintf_chk)(void* f, int flag, const char* fmt, ...) {
   return r;
 }
 extern void* ps5_data_stdout;
-int G(__printf_chk)(int flag, const char* fmt, ...) {
+int ps5___printf_chk(int flag, const char* fmt, ...) {
   (void)flag;
   va_list ap;
   va_start(ap, fmt);
@@ -793,4 +800,4 @@ int G(__printf_chk)(int flag, const char* fmt, ...) {
   va_end(ap);
   return r;
 }
-int G(__vfprintf_chk)(void* f, int flag, const char* fmt, va_list ap) { (void)flag; return files_file_vprintf(f, fmt, ap); }
+int ps5___vfprintf_chk(void* f, int flag, const char* fmt, va_list ap) { (void)flag; return files_file_vprintf(f, fmt, ap); }

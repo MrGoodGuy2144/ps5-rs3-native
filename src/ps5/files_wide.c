@@ -54,18 +54,18 @@ static size_t decode(int32_t* out, const char* s, size_t n, linux_mbstate* st) {
 enum { MB_RTOWC, MB_SRTOWCS, MB_SNRTOWCS };
 static linux_mbstate* state(void* st, int own) { return st ? st : &files_scratch()->mb[own]; }
 
-size_t G(mbrtowc)(int32_t* restrict out, const char* restrict s, size_t n, void* restrict stp) {
+size_t ps5_mbrtowc(int32_t* restrict out, const char* restrict s, size_t n, void* restrict stp) {
   linux_mbstate* st = state(stp, MB_RTOWC);
   return s ? decode(out, s, n, st) : decode(NULL, "", 1, st);
 }
-size_t G(wcrtomb)(char* restrict s, int32_t wc, void* restrict st) {
+size_t ps5_wcrtomb(char* restrict s, int32_t wc, void* restrict st) {
   if (st) *(linux_mbstate*)st = (linux_mbstate){0};
   if (!s) return 1;
   int n = files_is_utf8() ? utf8_encode((unsigned char*)s, (uint32_t)wc) : (uint32_t)wc < 128 ? (*s = (char)wc, 1) : 0;
   if (!n) { g_errno = LINUX_EILSEQ; return (size_t)-1; }
   return (size_t)n;
 }
-size_t G(mbsnrtowcs)(int32_t* restrict d, const char** restrict src, size_t nms, size_t len, void* restrict stp) {
+size_t ps5_mbsnrtowcs(int32_t* restrict d, const char** restrict src, size_t nms, size_t len, void* restrict stp) {
   linux_mbstate tmp, *st = state(stp, MB_SNRTOWCS);
   const char *s = *src, *end = nms > SIZE_MAX - (uintptr_t)s ? (const char*)SIZE_MAX : s + nms;
   if (!d) { tmp = *st; st = &tmp; len = SIZE_MAX; } /* only counting: nothing changes */
@@ -83,16 +83,16 @@ size_t G(mbsnrtowcs)(int32_t* restrict d, const char** restrict src, size_t nms,
   if (d) *src = s;
   return made;
 }
-size_t G(mbsrtowcs)(int32_t* restrict d, const char** restrict src, size_t len, void* restrict st) {
-  return G(mbsnrtowcs)(d, src, SIZE_MAX, len, state(st, MB_SRTOWCS));
+size_t ps5_mbsrtowcs(int32_t* restrict d, const char** restrict src, size_t len, void* restrict st) {
+  return ps5_mbsnrtowcs(d, src, SIZE_MAX, len, state(st, MB_SRTOWCS));
 }
-size_t G(wcsnrtombs)(char* restrict d, const int32_t** restrict src, size_t nwc, size_t len, void* restrict st) {
+size_t ps5_wcsnrtombs(char* restrict d, const int32_t** restrict src, size_t nwc, size_t len, void* restrict st) {
   const int32_t* s = *src;
   size_t made = 0;
   char b[8];
   (void)st;
   for (; nwc; --nwc, ++s) {
-    size_t n = G(wcrtomb)(b, *s, NULL);
+    size_t n = ps5_wcrtomb(b, *s, NULL);
     if (n == (size_t)-1) { if (d) *src = s; return n; }
     if (d) {
       if (n > len - made) break;
@@ -104,8 +104,8 @@ size_t G(wcsnrtombs)(char* restrict d, const int32_t** restrict src, size_t nwc,
   if (d) *src = s;
   return made;
 }
-uint32_t G(btowc)(int c) { return c >= 0 && c < 128 ? (uint32_t)c : LINUX_WEOF; }
-int G(wctob)(uint32_t c) { return c < 128 ? (int)c : LINUX_EOF; }
+uint32_t ps5_btowc(int c) { return c >= 0 && c < 128 ? (uint32_t)c : LINUX_WEOF; }
+int ps5_wctob(uint32_t c) { return c < 128 ? (int)c : LINUX_EOF; }
 
 /* ---- classes ---- */
 static const unsigned char alpha_table[] = {
@@ -156,17 +156,17 @@ static uint32_t ascii_or(uint32_t c, void* l, int dir) {
   if (c < 128) return dir ? (c - 'a' < 26 ? c - 32 : c) : (c - 'A' < 26 ? c + 32 : c);
   return files_locale_is_utf8(l) ? casemap(c, dir) : c;
 }
-uint32_t G(__towlower_l)(uint32_t c, void* l) { return ascii_or(c, l, 0); }
-uint32_t G(__towupper_l)(uint32_t c, void* l) { return ascii_or(c, l, 1); }
+uint32_t ps5___towlower_l(uint32_t c, void* l) { return ascii_or(c, l, 0); }
+uint32_t ps5___towupper_l(uint32_t c, void* l) { return ascii_or(c, l, 1); }
 
 /* wctype_t: 1 + position in this list */
-uint64_t G(__wctype_l)(const char* name, void* l) {
+uint64_t ps5___wctype_l(const char* name, void* l) {
   static const char names[][7] = {"alnum", "alpha", "blank", "cntrl", "digit", "graph", "lower", "print", "punct", "space", "upper", "xdigit"};
   (void)l;
   for (unsigned i = 0; i < 12; ++i) if (!ps5_strcmp(name, names[i])) return i + 1;
   return 0;
 }
-int G(__iswctype_l)(uint32_t c, uint64_t type, void* l) {
+int ps5___iswctype_l(uint32_t c, uint64_t type, void* l) {
   if (c >= 128 && !files_locale_is_utf8(l)) return 0;
   switch (type) {
     case 1: return c - '0' < 10 || is_alpha(c);

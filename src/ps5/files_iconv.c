@@ -58,23 +58,23 @@ static int find(const char* name, struct side* s) {
   }
   return -1;
 }
-void* G(iconv_open)(const char* to, const char* from) {
+void* ps5_iconv_open(const char* to, const char* from) {
   struct conv c = {0};
   if (find(to, &c.to) || find(from, &c.from)) {
     core_log("iconv: no conversion from \"%.40s\" to \"%.40s\"", from, to);
     g_errno = LINUX_EINVAL;
     return BAD;
   }
-  for (const char* p = to; (p = G(strstr)(p, "//")); p += 2) {
-    if (!G(strncasecmp)(p, "//TRANSLIT", 10)) c.translit = 1;
-    if (!G(strncasecmp)(p, "//IGNORE", 8)) c.ignore = 1;
+  for (const char* p = to; (p = ps5_strstr(p, "//")); p += 2) {
+    if (!ps5_strncasecmp(p, "//TRANSLIT", 10)) c.translit = 1;
+    if (!ps5_strncasecmp(p, "//IGNORE", 8)) c.ignore = 1;
   }
   struct conv* cd = ps5_malloc(sizeof *cd);
   if (!cd) return BAD;
   *cd = c;
   return cd;
 }
-int G(iconv_close)(struct conv* cd) {
+int ps5_iconv_close(struct conv* cd) {
   if (!cd || cd == BAD) { g_errno = LINUX_EBADF; return -1; }
   ps5_free(cd);
   return 0;
@@ -141,7 +141,7 @@ static const char* similar(uint32_t c) {
   return "?";
 }
 
-size_t G(iconv)(struct conv* cd, char** restrict in, size_t* restrict inleft, char** restrict out, size_t* restrict outleft) {
+size_t ps5_iconv(struct conv* cd, char** restrict in, size_t* restrict inleft, char** restrict out, size_t* restrict outleft) {
   if (!cd || cd == BAD) { g_errno = LINUX_EBADF; return (size_t)-1; }
   if (!in || !*in) { cd->bom_done = 0; cd->order = 0; return 0; } /* back to the start; no set here needs closing bytes */
   size_t changed = 0;

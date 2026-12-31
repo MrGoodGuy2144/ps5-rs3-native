@@ -33,7 +33,7 @@ static void clean(const char* in, char* out) {
   size_t n = 0;
   while (*in) {
     while (*in == '/') ++in;
-    size_t len = G(strcspn)(in, "/");
+    size_t len = ps5_strcspn(in, "/");
     if (!len) { out[n++] = '/'; break; }
     if (len == 2 && in[0] == '.' && in[1] == '.') { while (n && out[--n] != '/') {} }
     else if (!(len == 1 && *in == '.')) { out[n++] = '/'; ps5_memcpy(out + n, in, len); n += len; }
@@ -115,7 +115,7 @@ const char* files_host_path(const char* guest, char out[1024]) {
   return out;
 }
 
-char* G(getcwd)(char* buf, size_t n) {
+char* ps5_getcwd(char* buf, size_t n) {
   size_t need = ps5_strlen(cwd) + 1;
   if (buf ? n < need : n && n < need) { g_errno = buf && !n ? LINUX_EINVAL : LINUX_ERANGE; return NULL; }
   if (!buf && !(buf = ps5_malloc(n ? n : need))) return NULL;
@@ -124,7 +124,7 @@ char* G(getcwd)(char* buf, size_t n) {
 
 /* The console offers apps no way to make or read symbolic links, so this only
  * has to clean the path and check that every part of it exists. */
-char* G(realpath)(const char* restrict path, char* restrict out) {
+char* ps5_realpath(const char* restrict path, char* restrict out) {
   char done[1024] = "", next[1024];
   if (!path) { g_errno = LINUX_EINVAL; return NULL; }
   if (!*path) { g_errno = LINUX_ENOENT; return NULL; }
@@ -135,7 +135,7 @@ char* G(realpath)(const char* restrict path, char* restrict out) {
     for (const char* p = parts[k]; *p;) {
       if (*p == '/') { ++p; continue; }
       if (!folder) { g_errno = LINUX_ENOTDIR; return NULL; }
-      size_t len = G(strcspn)(p, "/");
+      size_t len = ps5_strcspn(p, "/");
       const char* name = p;
       p += len;
       if (len == 1 && *name == '.') continue;
@@ -157,7 +157,7 @@ char* G(realpath)(const char* restrict path, char* restrict out) {
   if (!out && !(out = ps5_malloc(n + 1 > 4096 ? n + 1 : 4096))) return NULL;
   return ps5_memcpy(out, done, n + 1);
 }
-int64_t G(readlink)(const char* restrict path, char* restrict buf, size_t n) {
+int64_t ps5_readlink(const char* restrict path, char* restrict buf, size_t n) {
   char p[1024];
   struct linux_stat st;
   if (absolute(path, p)) return -1;

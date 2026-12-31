@@ -7,4 +7,4 @@ The files here are unchanged copies. They are included by `src/ps5/files_*.c`, w
 (errno, a string reader in place of `FILE`). `files_printf.c` and `files_scan.c` contain changed copies of
 `vfprintf.c` and `vfscanf.c`; the changes follow glibc's behaviour.
 
-Not from musl: `shgetc.h`, `libm.h` and `time_impl.h`, small stand-ins for its internal headers.
+Not from musl: `shgetc.h` and `libm.h`, small stand-ins for its internal headers.

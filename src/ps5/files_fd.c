@@ -8,7 +8,6 @@
 #include <unistd.h>
 #include "files.h"
 #include "files_internal.h"
-int getdents(int fd, char* buf, size_t n); /* libkernel */
 
 #define PATH(name, guest) char name##_buf[1024]; const char* name = files_host_path(guest, name##_buf); if (!name) return -1
 
@@ -77,32 +76,32 @@ static int do_open(const char* path, int flags, unsigned mode) {
   }
   return fd;
 }
-int G(open64)(const char* path, int flags, ...) {
+int ps5_open64(const char* path, int flags, ...) {
   va_list ap;
   va_start(ap, flags);
   unsigned mode = flags & LINUX_O_CREAT ? va_arg(ap, unsigned) : 0;
   va_end(ap);
   return do_open(path, flags, mode);
 }
-int G(open)(const char* path, int flags, ...) {
+int ps5_open(const char* path, int flags, ...) {
   va_list ap;
   va_start(ap, flags);
   unsigned mode = flags & LINUX_O_CREAT ? va_arg(ap, unsigned) : 0;
   va_end(ap);
   return do_open(path, flags, mode);
 }
-int G(__open64_2)(const char* path, int flags) {
+int ps5___open64_2(const char* path, int flags) {
   if (flags & LINUX_O_CREAT) files_overflow("open64 with O_CREAT but without a mode");
   return do_open(path, flags, 0);
 }
-int G(close)(int fd) {
+int ps5_close(int fd) {
   if ((unsigned)fd < MAX_FD) __atomic_store_n(&device[fd], DEV_NONE, __ATOMIC_RELEASE);
   return (int)guest_result(close(fd));
 }
 
 /* ---- data ---- */
 #define MAX_IO 0x7ffff000u /* Linux cuts longer requests to this */
-int64_t G(read)(int fd, void* p, size_t n) {
+int64_t ps5_read(int fd, void* p, size_t n) {
   if (n > MAX_IO) n = MAX_IO;
   switch (device_of(fd)) {
     case DEV_NONE: return guest_result(read(fd, p, n));
@@ -113,17 +112,17 @@ int64_t G(read)(int fd, void* p, size_t n) {
       return (int64_t)n;
   }
 }
-int64_t G(write)(int fd, const void* p, size_t n) {
+int64_t ps5_write(int fd, const void* p, size_t n) {
   if (n > MAX_IO) n = MAX_IO;
   return device_of(fd) ? (int64_t)n : guest_result(write(fd, p, n));
 }
-int64_t G(lseek64)(int fd, int64_t off, int whence) { return device_of(fd) ? 0 : guest_result(lseek(fd, off, whence)); }
-int64_t G(lseek)(int fd, int64_t off, int whence) { return G(lseek64)(fd, off, whence); }
-int G(fsync)(int fd) {
+int64_t ps5_lseek64(int fd, int64_t off, int whence) { return device_of(fd) ? 0 : guest_result(lseek(fd, off, whence)); }
+int64_t ps5_lseek(int fd, int64_t off, int whence) { return ps5_lseek64(fd, off, whence); }
+int ps5_fsync(int fd) {
   if (device_of(fd)) { g_errno = LINUX_EINVAL; return -1; }
   return (int)guest_result(fsync(fd));
 }
-int G(ftruncate64)(int fd, int64_t n) {
+int ps5_ftruncate64(int fd, int64_t n) {
   if (device_of(fd)) { g_errno = LINUX_EINVAL; return -1; }
   return (int)guest_result(ftruncate(fd, n));
 }
@@ -146,7 +145,7 @@ static void convert(const struct stat* h, struct linux_stat* l) {
   l->st_ctim[0] = h->st_ctim.tv_sec; l->st_ctim[1] = h->st_ctim.tv_nsec;
 }
 static int check_ver(int ver) { if (ver == 0 || ver == 1) return 0; g_errno = LINUX_EINVAL; return -1; }
-int G(__fxstat64)(int ver, int fd, struct linux_stat* st) {
+int ps5___fxstat64(int ver, int fd, struct linux_stat* st) {
   struct stat h;
   if (check_ver(ver)) return -1;
   if (device_of(fd)) { device_stat(device_of(fd), st); return 0; }
@@ -163,35 +162,35 @@ static int by_path(int ver, const char* path, struct linux_stat* st, int follow)
   convert(&h, st);
   return 0;
 }
-int G(__xstat64)(int ver, const char* path, struct linux_stat* st) { return by_path(ver, path, st, 1); }
-int G(__lxstat64)(int ver, const char* path, struct linux_stat* st) { return by_path(ver, path, st, 0); }
-int G(__fxstat)(int ver, int fd, struct linux_stat* st) { return G(__fxstat64)(ver, fd, st); }
-int G(__xstat)(int ver, const char* path, struct linux_stat* st) { return by_path(ver, path, st, 1); }
-int G(__lxstat)(int ver, const char* path, struct linux_stat* st) { return by_path(ver, path, st, 0); }
+int ps5___xstat64(int ver, const char* path, struct linux_stat* st) { return by_path(ver, path, st, 1); }
+int ps5___lxstat64(int ver, const char* path, struct linux_stat* st) { return by_path(ver, path, st, 0); }
+int ps5___fxstat(int ver, int fd, struct linux_stat* st) { return ps5___fxstat64(ver, fd, st); }
+int ps5___xstat(int ver, const char* path, struct linux_stat* st) { return by_path(ver, path, st, 1); }
+int ps5___lxstat(int ver, const char* path, struct linux_stat* st) { return by_path(ver, path, st, 0); }
 
-int G(access)(const char* path, int mode) {
+int ps5_access(const char* path, int mode) {
   if (mode & ~7) { g_errno = LINUX_EINVAL; return -1; }
   if (device_by_path(path)) { if (mode & 1) { g_errno = LINUX_EACCES; return -1; } return 0; }
   PATH(p, path);
   return (int)guest_result(access(p, mode));
 }
-int G(chmod)(const char* path, unsigned mode) { PATH(p, path); return (int)guest_result(chmod(p, mode & 07777)); }
-int G(fchmod)(int fd, unsigned mode) { return (int)guest_result(fchmod(fd, mode & 07777)); }
+int ps5_chmod(const char* path, unsigned mode) { PATH(p, path); return (int)guest_result(chmod(p, mode & 07777)); }
+int ps5_fchmod(int fd, unsigned mode) { return (int)guest_result(fchmod(fd, mode & 07777)); }
 /* The console gives apps no fchown: only "change nothing" can succeed. */
-int G(fchown)(int fd, unsigned uid, unsigned gid) {
+int ps5_fchown(int fd, unsigned uid, unsigned gid) {
   struct linux_stat st;
-  if (G(__fxstat64)(1, fd, &st)) return -1;
+  if (ps5___fxstat64(1, fd, &st)) return -1;
   if ((uid == ~0u || uid == st.st_uid) && (gid == ~0u || gid == st.st_gid)) return 0;
   g_errno = LINUX_EPERM;
   return -1;
 }
-int G(utimes)(const char* path, const struct linux_timeval t[2]) { /* struct timeval is the same */
+int ps5_utimes(const char* path, const struct linux_timeval t[2]) { /* struct timeval is the same */
   PATH(p, path);
   return (int)guest_result(utimes(p, (const struct timeval*)t));
 }
 
 /* ---- names ---- */
-int G(unlink)(const char* path) {
+int ps5_unlink(const char* path) {
   PATH(p, path);
   if (!unlink(p)) return 0;
   int e = errno;
@@ -200,20 +199,20 @@ int G(unlink)(const char* path) {
   if (e == EPERM && !lstat(p, &h) && S_ISDIR(h.st_mode)) g_errno = LINUX_EISDIR;
   return -1;
 }
-int G(rmdir)(const char* path) { PATH(p, path); return (int)guest_result(rmdir(p)); }
-int G(remove)(const char* path) {
-  int r = G(unlink)(path);
-  return r && g_errno == LINUX_EISDIR ? G(rmdir)(path) : r;
+int ps5_rmdir(const char* path) { PATH(p, path); return (int)guest_result(rmdir(p)); }
+int ps5_remove(const char* path) {
+  int r = ps5_unlink(path);
+  return r && g_errno == LINUX_EISDIR ? ps5_rmdir(path) : r;
 }
-int G(rename)(const char* from, const char* to) { PATH(a, from); PATH(b, to); return (int)guest_result(rename(a, b)); }
-int G(mkdir)(const char* path, unsigned mode) { PATH(p, path); return (int)guest_result(mkdir(p, mode & 01777)); }
-int G(mkfifo)(const char* path, unsigned mode) { /* no such call for apps; like a Linux file system without pipes */
+int ps5_rename(const char* from, const char* to) { PATH(a, from); PATH(b, to); return (int)guest_result(rename(a, b)); }
+int ps5_mkdir(const char* path, unsigned mode) { PATH(p, path); return (int)guest_result(mkdir(p, mode & 01777)); }
+int ps5_mkfifo(const char* path, unsigned mode) { /* no such call for apps; like a Linux file system without pipes */
   (void)mode;
   CORE_LOG_ONCE("mkfifo(%.200s) refused", path ? path : "NULL");
   g_errno = LINUX_EPERM;
   return -1;
 }
-int G(mkstemp64)(char* path) {
+int ps5_mkstemp64(char* path) {
   static const char set[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
   size_t n = ps5_strlen(path);
   if (n < 6 || ps5_strcmp(path + n - 6, "XXXXXX")) { g_errno = LINUX_EINVAL; return -1; }
@@ -221,7 +220,7 @@ int G(mkstemp64)(char* path) {
     uint8_t r[6];
     if (ps5_getentropy(r, sizeof r)) break;
     for (int i = 0; i < 6; ++i) path[n - 6 + (size_t)i] = set[r[i] % 62];
-    int fd = G(open64)(path, LINUX_O_RDWR | LINUX_O_CREAT | LINUX_O_EXCL, 0600);
+    int fd = ps5_open64(path, LINUX_O_RDWR | LINUX_O_CREAT | LINUX_O_EXCL, 0600);
     if (fd >= 0) return fd;
     if (g_errno != LINUX_EEXIST) break;
   }
@@ -255,7 +254,7 @@ static int lock_request(int fd, int cmd, struct linux_flock* l) {
   if ((l->l_type == LINUX_F_RDLCK && mode == O_WRONLY) || (l->l_type == LINUX_F_WRLCK && mode == O_RDONLY)) { g_errno = LINUX_EBADF; return -1; }
   return 0;
 }
-int G(fcntl64)(int fd, int cmd, ...) {
+int ps5_fcntl64(int fd, int cmd, ...) {
   va_list ap;
   va_start(ap, cmd);
   void* arg = va_arg(ap, void*);
@@ -280,7 +279,14 @@ int G(fcntl64)(int fd, int cmd, ...) {
   return -1;
 }
 
-int G(ioctl)(int fd, uint64_t request, ...) {
+/* The net area has the real one. */
+__attribute__((weak)) int ps5_net_ioctl(int fd, uint64_t request, void* arg) {
+  (void)fd; (void)arg;
+  CORE_LOG_ONCE("ioctl %#lx on a socket: no network area in this build", (unsigned long)request);
+  g_errno = LINUX_ENOSYS;
+  return -1;
+}
+int ps5_ioctl(int fd, uint64_t request, ...) {
   va_list ap;
   va_start(ap, request);
   void* arg = va_arg(ap, void*);
@@ -315,19 +321,19 @@ struct folder {
   struct linux_dirent64 entry;
   char buf[16384] __attribute__((aligned(16)));
 };
-void* G(opendir)(const char* path) {
-  int fd = G(open64)(path, LINUX_O_DIRECTORY | LINUX_O_CLOEXEC);
+void* ps5_opendir(const char* path) {
+  int fd = ps5_open64(path, LINUX_O_DIRECTORY | LINUX_O_CLOEXEC);
   if (fd < 0) return NULL;
   struct linux_stat st;
-  if (G(__fxstat64)(1, fd, &st) || (st.st_mode & 0170000) != 0040000) { G(close)(fd); g_errno = LINUX_ENOTDIR; return NULL; }
+  if (ps5___fxstat64(1, fd, &st) || (st.st_mode & 0170000) != 0040000) { ps5_close(fd); g_errno = LINUX_ENOTDIR; return NULL; }
   struct folder* d = ps5_memalign(16, sizeof *d);
-  if (!d) { G(close)(fd); return NULL; }
+  if (!d) { ps5_close(fd); return NULL; }
   d->fd = fd;
   d->at = d->end = 0;
   d->index = 0;
   return d;
 }
-struct linux_dirent64* G(readdir64)(struct folder* d) {
+struct linux_dirent64* ps5_readdir64(struct folder* d) {
   for (;;) {
     if (d->at >= d->end) {
       int n = getdents(d->fd, d->buf, sizeof d->buf);
@@ -351,10 +357,10 @@ struct linux_dirent64* G(readdir64)(struct folder* d) {
     return e;
   }
 }
-struct linux_dirent64* G(readdir)(struct folder* d) { return G(readdir64)(d); }
-int G(closedir)(struct folder* d) {
+struct linux_dirent64* ps5_readdir(struct folder* d) { return ps5_readdir64(d); }
+int ps5_closedir(struct folder* d) {
   if (!d) { g_errno = LINUX_EINVAL; return -1; }
-  int r = G(close)(d->fd);
+  int r = ps5_close(d->fd);
   ps5_free(d);
   return r;
 }

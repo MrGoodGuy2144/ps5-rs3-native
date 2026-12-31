@@ -19,7 +19,6 @@ STUB(if_nametoindex)                    // rs2client
 STUB(inet_ntoa)                         // rs2client
 STUB(inet_ntop)                         // rs2client
 STUB(inet_pton)                         // rs2client
-STUB(ioctl)                             // rs2client, libcrypto
 STUB(listen)                            // libcrypto
 STUB(poll)                              // rs2client
 STUB(recv)                              // rs2client
