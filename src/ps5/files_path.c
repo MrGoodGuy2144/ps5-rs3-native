@@ -58,12 +58,11 @@ static void log_once(const char* path, const char* to) {
 }
 static void make_folders(void) {
   static int done;
+  static const char* const names[] = {"tmp", "root", "home"};
   char p[300];
-  if (__atomic_exchange_n(&done, 1, __ATOMIC_ACQ_REL)) return;
-  ps5_snprintf(p, sizeof p, "%s/tmp", root);
-  mkdir(p, 0777);
-  ps5_snprintf(p, sizeof p, "%s/root", root);
-  mkdir(p, 0777);
+  if (__atomic_load_n(&done, __ATOMIC_ACQUIRE)) return;
+  for (int i = 0; i < 3; ++i) { ps5_snprintf(p, sizeof p, "%s/%s", root, names[i]); mkdir(p, 0777); }
+  __atomic_store_n(&done, 1, __ATOMIC_RELEASE);
 }
 /* /etc/machine-id is made up once and then stays. */
 static void make_machine_id(const char* file) {
@@ -96,6 +95,7 @@ static int absolute(const char* guest, char out[1024]) {
 const char* files_host_path(const char* guest, char out[1024]) {
   char p[1024];
   if (absolute(guest, p)) return NULL;
+  make_folders();
   if (below(p, root) || below(root, p) || !p[1]) {
     /* ".." has to fail when the folder before it does not exist: leave that to the console */
     if (*guest == '/' && ps5_strlen(guest) < 1024) return ps5_memcpy(out, guest, ps5_strlen(guest) + 1);
@@ -103,7 +103,6 @@ const char* files_host_path(const char* guest, char out[1024]) {
     return ps5_memcpy(out, p, ps5_strlen(p) + 1);
   }
   if (!ps5_strcmp(p, "/proc/self/exe") && g_guest_path) { ps5_snprintf(out, 1024, "%s", g_guest_path); return out; }
-  make_folders();
   static const char* const tmp[] = {"/tmp", "/var/tmp", "/dev/shm"};
   int n = -1;
   for (int i = 0; i < 3; ++i) if (below(p, tmp[i])) n = ps5_snprintf(out, 1024, "%s/tmp%s", root, p + ps5_strlen(tmp[i]));

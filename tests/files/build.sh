@@ -25,3 +25,6 @@ gcc -O1 -Isrc/ps5 -c src/ps5/linux_errno.c -o "$out/errno.o"
 test1() { gcc -O1 -g -Wall -Wextra -fno-builtin -Wno-format -Wno-nonnull -Wno-deprecated-declarations -Isrc/ps5 -o "$out/$(basename "$1" .c)" "$1" "$out/host.o" "$out/errno.o" "$out/libfiles.a" -lpthread -lm; }
 export -f test1
 printf '%s\n' tests/files/t_*.c | xargs -P4 -I{} bash -c 'test1 {} || exit 255'
+if [[ -n ${SQLITE_DIR:-} ]]; then
+  gcc -O1 -w -std=gnu17 -DFILES_HOOK -DSQLITE_HOMEGROWN_RECURSIVE_MUTEX=1 -DSQLITE_OMIT_LOAD_EXTENSION -I"$SQLITE_DIR" -o "$out/sqlite" tests/files/sqlite_prog.c "$SQLITE_DIR/sqlite3.c" "$out/host.o" "$out/errno.o" "$out/libfiles.a" -lpthread -lm
+fi
