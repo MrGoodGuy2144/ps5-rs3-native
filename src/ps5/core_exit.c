@@ -59,6 +59,13 @@ void core_run_thread_exit(struct guest_thread* t) {
   }
 }
 
+/* A program that crashed never ran its handlers; they must not run in the next one. */
+void core_exit_reset(void) {
+  pthread_mutex_lock(&g_lock);
+  g_list = NULL;
+  pthread_mutex_unlock(&g_lock);
+}
+
 /* No fork here, so its handlers never run. */
 int ps5___register_atfork(void (*a)(void), void (*b)(void), void (*c)(void), void* dso) { (void)a; (void)b; (void)c; (void)dso; return 0; }
 

@@ -13,6 +13,7 @@ _Noreturn void core_program_ended(int how, int status);
 
 void core_crash_handlers(void);                 /* for the calling process; again after the program changed them */
 void core_run_exit_handlers(void);              /* atexit list, then destructors of the images */
+void core_exit_reset(void);                     /* before a program starts */
 void core_run_thread_exit(struct guest_thread* t); /* C++ thread_local destructors */
 void core_memory_open(void);
 /* Direct memory with its old contents; align up to 2 MB at least. NULL without memory. */
@@ -23,6 +24,7 @@ const char* core_program_path(void);
 /* Loads and runs one Linux program; the caller must not be one of its threads.
  * Returns how it ended. limit_s = 0: no time limit. */
 int core_program_run(const char* path, int argc, char** argv, char** envp, const char* const* libs, int nlibs, int limit_s, int* status);
+int core_selftest(void); /* 0 = everything right */
 int core_protect(void* p, size_t size, int prot); /* 1 read, 2 write, 4 execute; whole 16 KB pages */
 
 /* On the PC (tests) the thread's block is an ordinary thread variable. */

@@ -18,8 +18,11 @@ __attribute__((noinline)) static void* missing(const slot* s, void* caller) {
 
 __attribute__((target("general-regs-only"))) void* slot_hook(uint32_t i, void* caller) {
   const slot* s = &g_slots[i];
-  if (guest_thread_entered()) {
-    struct guest_thread* t = guest_self();
+  uint64_t magic; /* written out here: inline functions built for vectors would become calls */
+  __asm__ volatile("movq %%fs:0x30, %0" : "=r"(magic));
+  if (magic == GUEST_MAGIC) {
+    struct guest_thread* t;
+    __asm__ volatile("movq %%fs:0, %0" : "=r"(t));
     uint32_t at = t->ring_at++ & (CALL_RING - 1);
     t->ring[at].import = i;
     t->ring[at].caller = caller;

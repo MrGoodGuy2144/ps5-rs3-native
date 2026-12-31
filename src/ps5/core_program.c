@@ -67,6 +67,7 @@ int core_program_run(const char* path, int argc, char** argv, char** envp, const
   g_job.path = path; g_job.argc = argc; g_job.argv = argv; g_job.envp = envp; g_job.libs = libs; g_job.nlibs = nlibs;
   __atomic_store_n(&g_how, -1, __ATOMIC_SEQ_CST);
   core_crash_handlers();
+  core_exit_reset();
   pthread_attr_init(&a);
   pthread_attr_setstacksize(&a, (size_t)8 << 20);
   pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);

@@ -59,7 +59,15 @@ static void* worker(void* arg) {
 }
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 
+static void* first(void* p) { *(char**)p = ps5_malloc(100); strcpy(*(char**)p, "first"); core_heap_thread_done(); return NULL; }
+
 int main(void) {
+  /* The thread that opens the heap may be a short one. */
+  char* f = NULL;
+  pthread_t ft;
+  pthread_create(&ft, NULL, first, &f);
+  pthread_join(ft, NULL);
+  CHECK(f && !strcmp(f, "first")); ps5_free(f);
   void* z = ps5_malloc(0);
   CHECK(z); ps5_free(z); ps5_free(NULL);
   char* g = ps5_realloc(NULL, 10);
