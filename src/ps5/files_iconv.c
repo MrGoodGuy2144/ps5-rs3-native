@@ -146,6 +146,7 @@ size_t ps5_iconv(struct conv* cd, char** restrict in, size_t* restrict inleft, c
   if (!in || !*in) { cd->bom_done = 0; cd->order = 0; return 0; } /* back to the start; no set here needs closing bytes */
   size_t changed = 0;
   int dropped = 0;
+  const int unit_out = cd->to.type == UTF32 || cd->to.type == UTF32LE || cd->to.type == UTF32BE ? 4 : cd->to.type >= UTF16 && cd->to.type <= UCS2BE ? 2 : 1;
   while (*inleft) {
     const uint8_t* s = (const uint8_t*)*in;
     int type = cd->from.type;
@@ -171,27 +172,29 @@ size_t ps5_iconv(struct conv* cd, char** restrict in, size_t* restrict inleft, c
       dropped = 1;
       continue;
     }
+    if (!cd->bom_done && (cd->to.type == UTF16 || cd->to.type == UTF32)) { /* the byte order mark goes first, whatever follows */
+      if (*outleft < (size_t)unit_out) { g_errno = LINUX_E2BIG; return (size_t)-1; }
+      encode(&cd->to, (uint8_t*)*out, 0xfeff);
+      *out += unit_out;
+      *outleft -= (size_t)unit_out;
+      cd->bom_done = 1;
+    }
     uint8_t b[32];
-    int n = 0;
-    const int bom = !cd->bom_done && (cd->to.type == UTF16 || cd->to.type == UTF32);
-    if (bom) n = encode(&cd->to, b, 0xfeff);
-    int k = encode(&cd->to, b + n, c), replaced = 0;
+    if (*outleft < (size_t)unit_out) { g_errno = LINUX_E2BIG; return (size_t)-1; }
+    int k = encode(&cd->to, b, c), replaced = 0;
     if (!k && cd->translit) {
       const char* p = similar(c);
-      for (; *p; ++p) k += encode(&cd->to, b + n + k, (uint8_t)*p);
+      for (; *p; ++p) k += encode(&cd->to, b + k, (uint8_t)*p);
       replaced = 1;
     }
     if (!k) {
       if (!cd->ignore) { g_errno = LINUX_EILSEQ; return (size_t)-1; }
       dropped = 1;
-      n = 0;
     }
-    n += k;
-    if ((size_t)n > *outleft) { g_errno = LINUX_E2BIG; return (size_t)-1; }
-    ps5_memcpy(*out, b, (size_t)n);
-    if (n) cd->bom_done = 1;
-    *out += n;
-    *outleft -= (size_t)n;
+    if ((size_t)k > *outleft) { g_errno = LINUX_E2BIG; return (size_t)-1; }
+    ps5_memcpy(*out, b, (size_t)k);
+    *out += k;
+    *outleft -= (size_t)k;
     *in += len;
     *inleft -= (size_t)len;
     changed += (size_t)replaced;
