@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/* The console's side of the EGL layer, and what the OpenGL driver (ps5-opengl) gets instead of the C library:
+ * driver/build.sh renames these calls in the driver to gldrv_*. */
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <ps5_opengl_display_modes.h>
+#include "core.h"
+#include "core_internal.h"
+#include "egl_local.h"
+#include "sce.h"
+
+/* ---- the platform for egl.c and egl_show.c ---- */
+const EGLint egl_host_attributes[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_NONE};
+
+void egl_host_mode(EGLDisplay d, int width, int height, int hz) {
+  mkdir(GUEST_DIR "/shader-cache", 0777);
+  if (!eglSetDisplayModePS5(d, width, height)) core_log("EGL: screen size %dx%d refused, error 0x%04x", width, height, (unsigned)eglGetError());
+  if (!eglSetDisplayRefreshPS5(d, hz)) core_log("EGL: %d Hz refused, error 0x%04x", hz, (unsigned)eglGetError());
+}
+EGLSurface egl_host_screen(EGLDisplay d, EGLConfig c, int width, int height) {
+  (void)width; (void)height; /* set with the mode */
+  return eglCreateWindowSurface(d, c, 0, NULL);
+}
+int egl_host_hz(EGLDisplay d) {
+  EGLint w = 0, h = 0, hz = 0;
+  return eglGetDisplayModePS5(d, &w, &h, &hz) ? hz : 0;
+}
+
+/* Mesa has an entry for every OpenGL name it ever heard of; those that this kind of context lacks only report an error.
+ * They are the ones where the thread's function table still has the "no operation" entry. */
+int _mesa_glapi_get_proc_offset(const char* name);
+void* const* _mesa_glapi_get_dispatch(void);
+void* const* _glapi_new_nop_table(void);
+static void* const* g_nothing;
+static void make_nothing(void) { g_nothing = _glapi_new_nop_table(); }
+int egl_host_has_gl(const char* name) {
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  pthread_once(&once, make_nothing);
+  int at = _mesa_glapi_get_proc_offset(name);
+  if (at < 0) return 0;
+  if (eglGetCurrentContext() == EGL_NO_CONTEXT || !g_nothing) return 1; /* cannot tell */
+  return _mesa_glapi_get_dispatch()[at] != g_nothing[at];
+}
+
+void egl_host_memory(void) {
+  size_t ours, driver, all;
+  core_direct_numbers(&ours, &driver, &all);
+  core_log("direct memory: %zu MB program and app, %zu MB graphics driver, %zu MB in all", ours >> 20, driver >> 20, all >> 20);
+}
+
+/* ---- memory of the driver: from the program's heap, which is large and has no fixed size. The C library's own
+ * functions (strdup, asprintf) still use the console's heap, so freeing looks where a block came from. ---- */
+void* gldrv_malloc(size_t n) { return ps5_malloc(n); }
+void* gldrv_calloc(size_t n, size_t size) { return ps5_calloc(n, size); }
+void gldrv_free(void* p) { if (core_heap_owns(p)) ps5_free(p); else free(p); }
+size_t gldrv_malloc_usable_size(void* p) { return core_heap_owns(p) ? ps5_malloc_usable_size(p) : 0; }
+void* gldrv_realloc(void* p, size_t n) { return !p || core_heap_owns(p) ? ps5_realloc(p, n) : realloc(p, n); }
+int gldrv_posix_memalign(void** out, size_t align, size_t n) { void* p = ps5_memalign(align, n); if (!p) return ENOMEM; *out = p; return 0; }
+void* gldrv_new(size_t n) {
+  void* p = ps5_malloc(n ? n : 1);
+  if (!p) core_die("no memory for the graphics driver (%zu bytes)", n);
+  return p;
+}
+void* gldrv_new_nothrow(size_t n, const void* unused) { (void)unused; return ps5_malloc(n ? n : 1); }
+void gldrv_delete(void* p) { gldrv_free(p); }
+void gldrv_delete_sized(void* p, size_t n) { (void)n; gldrv_free(p); }
+
+/* Textures, buffers and pictures. */
+int32_t gldrv_sceKernelAllocateDirectMemory(int64_t start, int64_t end, size_t size, size_t align, int type, int64_t* physical) {
+  if (core_direct_driver((int64_t)size)) {
+    CORE_LOG_ONCE("graphics driver: over its memory limit with another %zu KB", size >> 10);
+    return (int32_t)0x8002000c; /* out of memory */
+  }
+  int32_t e = sceKernelAllocateDirectMemory(start, end, size, align, type, physical);
+  if (e) { core_direct_driver(-(int64_t)size); CORE_LOG_ONCE("graphics driver: no direct memory for %zu KB, error %#x", size >> 10, (unsigned)e); }
+  return e;
+}
+int32_t gldrv_sceKernelReleaseDirectMemory(int64_t start, size_t size) {
+  int32_t e = sceKernelReleaseDirectMemory(start, size);
+  if (!e) core_direct_driver(-(int64_t)size);
+  return e;
+}
+
+/* ---- what the driver prints: its own file, a fresh one after 2 MB, so that the last lines are always there ---- */
+static pthread_mutex_t g_print_lock = PTHREAD_MUTEX_INITIALIZER;
+static int g_print = -1;
+static void print(const char* text, size_t n) {
+  static size_t size;
+  pthread_mutex_lock(&g_print_lock);
+  if (g_print < 0 || size > (size_t)2 << 20) {
+    if (g_print >= 0) close(g_print);
+    rename(GUEST_DIR "/driver.txt", GUEST_DIR "/driver-before.txt");
+    g_print = open(GUEST_DIR "/driver.txt", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    size = 0;
+  }
+  if (g_print >= 0 && write(g_print, text, n) > 0) size += n;
+  pthread_mutex_unlock(&g_print_lock);
+}
+static int print_list(const char* format, va_list args) {
+  char text[2048];
+  int n = vsnprintf(text, sizeof text, format, args);
+  if (n > 0) print(text, n < (int)sizeof text ? (size_t)n : sizeof text - 1);
+  return n;
+}
+int gldrv_vprintf(const char* format, va_list args) { return print_list(format, args); }
+int gldrv_vfprintf(FILE* f, const char* format, va_list args) { return f == stdout || f == stderr ? print_list(format, args) : vfprintf(f, format, args); }
+int gldrv_printf(const char* format, ...) { va_list a; va_start(a, format); int n = print_list(format, a); va_end(a); return n; }
+int gldrv_fprintf(FILE* f, const char* format, ...) { va_list a; va_start(a, format); int n = gldrv_vfprintf(f, format, a); va_end(a); return n; }
+int gldrv_puts(const char* s) { print(s, strlen(s)); print("\n", 1); return 1; }
+int gldrv_fputs(const char* s, FILE* f) { if (f != stdout && f != stderr) return fputs(s, f); print(s, strlen(s)); return 1; }
+int gldrv_putchar(int c) { char b = (char)c; print(&b, 1); return c; }
+int gldrv_fflush(FILE* f) { return !f || f == stdout || f == stderr ? 0 : fflush(f); }
+
+/* ---- settings: from env.txt; only names that belong to the driver ---- */
+char* gldrv_getenv(const char* name) {
+  static const char* const ours[] = {"PS5", "MESA_", "GALLIUM_", "PSBC", "ST_", "NIR_", "GLSL_", "ACO_"};
+  for (size_t i = 0; i < sizeof ours / sizeof *ours; ++i) {
+    if (strncmp(name, ours[i], strlen(ours[i]))) continue;
+    const char* s = core_getenv(name);
+    if (s) return (char*)s;
+  }
+  if (!strcmp(name, "PS5_SHADER_CACHE_DIR")) return (char*)GUEST_DIR "/shader-cache"; /* compiled shaders of earlier runs */
+  if (!strcmp(name, "PS5_SHADER_CACHE_MAX_BYTES")) return (char*)"268435456";
+  return NULL;
+}
+
+/* ---- the end of the program: the driver gives up when the graphics chip does not answer ---- */
+static _Noreturn void give_up(const char* what, int status) {
+  if (g_print >= 0) fsync(g_print);
+  core_notify("The graphics driver stopped. Details: /data/rs3-native/driver.txt");
+  core_die("the graphics driver gave up: %s(%d); the reason is at the end of driver.txt", what, status);
+}
+_Noreturn void gldrv__Exit(int status) { give_up("_Exit", status); }
+_Noreturn void gldrv_exit(int status) { give_up("exit", status); }
+_Noreturn void gldrv_abort(void) { give_up("abort", 0); }
+_Noreturn void gldrv___assert(const char* function, const char* file, int line, const char* text) {
+  core_log("graphics driver: %s:%d %s: %s", file, line, function ? function : "?", text);
+  give_up("assert", line);
+}
+
+/* The same for the C++ library that the driver brings along. */
+_Noreturn void __assert(const char* function, const char* file, int line, const char* text) { gldrv___assert(function, file, line, text); }
+
+/* ---- things only debug paths use and an app does not have ---- */
+FILE* gldrv_popen(const char* command, const char* mode) { (void)command; (void)mode; errno = ENOSYS; return NULL; }
+int gldrv_pclose(FILE* f) { (void)f; errno = ENOSYS; return -1; }
+int gldrv_system(const char* command) { (void)command; errno = ENOSYS; return -1; }
+int gldrv_isatty(int fd) { (void)fd; errno = ENOTTY; return 0; }
+int gldrv_mkstemp(char* path) { (void)path; errno = ENOSYS; return -1; }
+int gldrv_mkstemps(char* path, int suffix) { (void)path; (void)suffix; errno = ENOSYS; return -1; }
+void gldrv_openlog(const char* name, int options, int facility) { (void)name; (void)options; (void)facility; }
+void gldrv_syslog(int priority, const char* format, ...) { (void)priority; (void)format; }
+
+/* Without a wish for the stack size a thread gets 64 KB here: too little for the shader compiler. */
+int gldrv_pthread_create(pthread_t* thread, const pthread_attr_t* wish, void* (*run)(void*), void* argument) {
+  pthread_attr_t own;
+  if (wish || pthread_attr_init(&own)) return pthread_create(thread, wish, run, argument);
+  pthread_attr_setstacksize(&own, (size_t)2 << 20);
+  int e = pthread_create(thread, &own, run, argument);
+  pthread_attr_destroy(&own);
+  return e;
+}

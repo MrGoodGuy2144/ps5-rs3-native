@@ -1,0 +1,1048 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ps5-rs3-native <noreply@invalid>
+Date: Thu, 31 Dec 2026 13:59:20 -0500
+Subject: [PATCH] Draw path: shortcuts with switches
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gallium/ps5/ps5_screen.c           | 150 ++++++++++++--
+ src/platform/ps5_agc_native_runtime.c  | 272 ++++++++++++++++++++++++-
+ src/platform/ps5_agc_runtime_backend.c |  96 ++++++++-
+ src/platform/ps5_fast.h                |  84 ++++++++
+ 4 files changed, 572 insertions(+), 30 deletions(-)
+ create mode 100644 src/platform/ps5_fast.h
+
+diff --git a/src/gallium/ps5/ps5_screen.c b/src/gallium/ps5/ps5_screen.c
+index bd8c61f..555a8d9 100644
+--- a/src/gallium/ps5/ps5_screen.c
++++ b/src/gallium/ps5/ps5_screen.c
+@@ -42,6 +42,7 @@ ps5_runtime_printf(const char *format, ...)
+ #include "pipe/p_state.h"
+ #include "psbc_compile.h"
+ #include "ps5_agc_package.h"
++#include "ps5_fast.h"
+ #include "ps5_profile_log.h"
+ #include "util/ralloc.h"
+ #include "util/cache_ops.h"
+@@ -425,6 +426,9 @@ struct ps5_context {
+    struct pipe_resource *descriptor_cache[3][PS5_MULTIDRAW_BATCH_CAPACITY];
+    unsigned descriptor_cache_count[3];
+    uint64_t descriptor_cache_hits, descriptor_cache_misses;
++   /* Constants this draw has already written back. */
++   uintptr_t published_constant;
++   size_t published_constant_bytes;
+ #endif
+ 
+ 
+@@ -640,6 +644,7 @@ struct ps5_resource {
+    uint64_t texture_publication_epoch, stencil_publication_epoch;
+    size_t texture_published_bytes, stencil_published_bytes;
+    bool external_cpu_access;
++   uint64_t last_batch; /* number of the youngest batch that pins it */
+    bool gpu_written; /* CPU-cached lines may predate a compute write */
+    struct pipe_resource *render_pool_owner;
+    struct pipe_resource *stencil_sample;
+@@ -1096,6 +1101,7 @@ struct ps5_native_depth_stencil_state {
+ };
+ 
+ struct ps5_native_graphics_state {
++   unsigned viewport_count;
+    uint32_t blend_control[PS5_MAX_RENDER_TARGETS];
+    uint32_t target_mask;
+    uint32_t color_control;
+@@ -2455,7 +2461,13 @@ ps5_encode_graphics_state(const struct ps5_context *context,
+          context->framebuffer.zsbuf.texture != NULL;
+    }
+ 
+-   for (viewport_index = 0; viewport_index < PS5_MAX_VIEWPORTS;
++   /* Only a shader that writes gl_ViewportIndex can leave viewport 0. */
++   const struct ps5_shader *const stages[] = {context->vs, context->tcs, context->tes, context->gs};
++   native->viewport_count = PS5_FAST(VIEWPORT) ? 1 : PS5_MAX_VIEWPORTS;
++   for (i = 0; i < ARRAY_SIZE(stages); ++i)
++      if (stages[i] && (stages[i]->nir->info.outputs_written & VARYING_BIT_VIEWPORT))
++         native->viewport_count = PS5_MAX_VIEWPORTS;
++   for (viewport_index = 0; viewport_index < native->viewport_count;
+         ++viewport_index) {
+       const unsigned source =
+          context->viewport_valid & (UINT16_C(1) << viewport_index)
+@@ -2631,6 +2643,18 @@ ps5_flush_gpu_data(const void *address, size_t bytes)
+ #define ps5_flush_gpu_data(address, bytes) PS5_CACHE_MEASURE(ps5_flush_gpu_data, address, bytes)
+ #endif
+ 
++/* CPU data for the GPU: written back, ordered by the fence of the submission
++ * that first uses it. "keep" is for tables only the CPU writes. Never use it to
++ * read what the GPU wrote: that needs ps5_flush_gpu_data. */
++static void
++ps5_publish(const void *address, size_t bytes, int keep)
++{
++   if (PS5_FAST(RANGES) || PS5_FAST(COHERENT))
++      ps5_publish_lines(address, bytes, keep);
++   else
++      ps5_flush_gpu_data(address, bytes);
++}
++
+ /* A draw may publish the completed private table after its last writer.
+  * Resource-data publication is separate and must never be deferred here. */
+ static void
+@@ -2775,7 +2799,7 @@ ps5_flush_batch_backing(struct ps5_batch_flush_cache *batch, unsigned slot,
+       else ps5_flush_gpu_data(data, bytes); /* uncached index */
+    }
+ #else
+-   ps5_flush_gpu_data(data, bytes);
++   ps5_publish(data, bytes, 0);
+ #endif
+ #ifdef PS5_GPU_PRESENT_BATCH
+    if (batch) {
+@@ -3470,6 +3494,43 @@ ps5_metadata_has_indirect_ubo(const PsbcShaderMetadata *metadata,
+    return false;
+ }
+ 
++/* The shader reads exactly the ranges its bindings name, and copied CB0. */
++static bool
++ps5_tight_descriptors(const struct ps5_context *context, const struct ps5_shader *shader)
++{
++   return PS5_FAST(RANGES) && !context->gs && !context->tcs && !context->tes &&
++          !ps5_shader_uses_storage(shader);
++}
++
++static void
++ps5_publish_descriptors(const struct ps5_context *context, const struct ps5_shader *shader,
++                        unsigned slot, size_t prefix)
++{
++   const uint8_t *data = ((struct ps5_resource *)context->descriptor_storage[slot])->data;
++   if (!ps5_tight_descriptors(context, shader)) {
++      ps5_flush_gpu_data(data, prefix);
++      return;
++   }
++   const PsbcShaderMetadata *metadata = &shader->active->output.metadata;
++   size_t begin = 0, end = 0;
++   for (unsigned i = 0; i < metadata->descriptor_binding_count; ++i) {
++      const PsbcDescriptorBinding *binding = &metadata->descriptor_bindings[i];
++      const size_t from = binding->offset & ~(size_t)63;
++      const size_t to = binding->offset + (size_t)binding->array_size * binding->stride;
++      if (from > end || from < begin) { /* a gap: publish what was gathered */
++         ps5_publish(data + begin, end - begin, 1);
++         begin = from;
++         end = to;
++      } else {
++         end = MAX2(end, to);
++      }
++   }
++   ps5_publish(data + begin, end - begin, 1);
++   const struct ps5_constant_state *state = &context->constants[slot][0];
++   if (state->valid && state->copied)
++      ps5_publish(data + PS5_CONSTANT_DATA_OFFSET, state->size, 1);
++}
++
+ static bool
+ ps5_prepare_constant(struct ps5_context *context,
+                      const struct ps5_shader *shader, unsigned slot,
+@@ -3540,7 +3601,16 @@ ps5_prepare_constant(struct ps5_context *context,
+        metadata->descriptor_binding_count > PSBC_MAX_DESCRIPTOR_BINDINGS)
+       return false;
+ 
+-   if (!storage_fs)
++   if (pending_descriptor_bytes && ps5_tight_descriptors(context, shader)) {
++      for (index = 0; index < metadata->descriptor_binding_count; ++index) {
++         const PsbcDescriptorBinding *binding = &metadata->descriptor_bindings[index];
++         const size_t bytes = (size_t)binding->array_size * binding->stride;
++         if (binding->offset > PS5_CONSTANT_DATA_OFFSET ||
++             bytes > PS5_CONSTANT_DATA_OFFSET - binding->offset)
++            return false;
++         memset(storage->data + binding->offset, 0, bytes);
++      }
++   } else if (!storage_fs)
+       memset(storage->data, 0, PS5_CONSTANT_DATA_OFFSET);
+    for (index = 0; index < metadata->descriptor_binding_count; ++index) {
+       const PsbcDescriptorBinding *binding =
+@@ -3652,7 +3722,18 @@ ps5_prepare_constant(struct ps5_context *context,
+                 state->size > buffer->size - state->offset)
+                return false;
+             data_address = (uintptr_t)buffer->data + state->offset;
+-            ps5_flush_gpu_data((void *)data_address, state->size);
++            /* Ordinary buffers were written back where the CPU wrote them. The
++             * same range is needed once per draw, not once per stage. */
++            if (PS5_FAST(BUFFERS)) {
++               if (buffer->external_cpu_access &&
++                   !(context->published_constant == data_address &&
++                     context->published_constant_bytes >= state->size)) {
++                  ps5_publish((void *)data_address, state->size, 0);
++                  context->published_constant = data_address;
++                  context->published_constant_bytes = state->size;
++               }
++            } else
++               ps5_flush_gpu_data((void *)data_address, state->size);
+          }
+          descriptor[0] = (uint32_t)data_address;
+          descriptor[1] = (uint32_t)(data_address >> 32);
+@@ -10147,6 +10228,7 @@ ps5_draw_vbo_locked(struct pipe_context *base,
+    size_t index_offset = 0;
+    uint32_t base_vertex;
+    unsigned vertex_count, first_vertex;
++   bool whole_vertex_buffers = false;
+    bool streamout_active = false;
+    bool primitive_query_active = false;
+    uint32_t streamout_mask = 0;
+@@ -10225,6 +10307,7 @@ ps5_draw_vbo_locked(struct pipe_context *base,
+       return;
+    }
+    context->draw_calls++;
++   context->published_constant = 0;
+ #ifdef PS5_DRAW_PROFILE
+    if (context->draw_calls % 10000u == 0 && ps5_profile_log())
+       ps5_context_profile_report(context);
+@@ -10314,7 +10397,18 @@ ps5_draw_vbo_locked(struct pipe_context *base,
+          ps5_log_indices(indices, info->index_size, draws[0].count, 16);
+       }
+ #endif
+-      if (!ps5_index_bounds(indices, info->index_size, draws[0].count,
++      /* Only a mapped buffer must be written back per draw, and only then does
++       * the used range matter. The GPU checks the number of records itself. */
++      whole_vertex_buffers = PS5_FAST(BUFFERS) != 0;
++      for (unsigned i = 0; whole_vertex_buffers && !PS5_FAST(COHERENT) &&
++                           i < context->vertex_buffer_count; ++i)
++         if (!context->vertex_buffers[i].is_user_buffer && context->vertex_buffers[i].buffer.resource &&
++             ((struct ps5_resource *)context->vertex_buffers[i].buffer.resource)->external_cpu_access)
++            whole_vertex_buffers = false;
++      if (whole_vertex_buffers) {
++         min_effective = 0;
++         max_effective = 0;
++      } else if (!ps5_index_bounds(indices, info->index_size, draws[0].count,
+                             draws[0].index_bias, &min_index, &max_index,
+                             &min_effective, &max_effective)) {
+          context->last_draw_status = -12;
+@@ -10650,6 +10744,13 @@ ps5_draw_vbo_locked(struct pipe_context *base,
+          }
+          vertex_resource =
+             (struct ps5_resource *)vertex_buffer->buffer.resource;
++         if (whole_vertex_buffers && element->src_stride && !element->instance_divisor) {
++            /* As si_set_vertex_buffer_descriptor: every record that fits. */
++            const uint64_t first = (uint64_t)vertex_buffer->buffer_offset +
++                                   element->src_offset + format_size;
++            records = first > vertex_resource->size ? 1u :
++               MIN2((vertex_resource->size - first) / element->src_stride + 1u, UINT32_MAX / 2u);
++         }
+          required = (uint64_t)vertex_buffer->buffer_offset +
+                     element->src_offset +
+                     (records - 1u) * element->src_stride +
+@@ -10725,7 +10826,8 @@ ps5_draw_vbo_locked(struct pipe_context *base,
+             context->last_draw_status = -9;
+             return;
+          }
+-         ps5_flush_batch_backing(
++         if (!PS5_FAST(BUFFERS) || vertex_resource->external_cpu_access)
++            ps5_flush_batch_backing(
+             vertex_resource->external_cpu_access ? NULL : flush_cache,
+             2 + PS5_MAX_TEXTURE_UNITS + binding,
+             (const void *)(vertex_address + binding_begin[binding]),
+@@ -10734,8 +10836,7 @@ ps5_draw_vbo_locked(struct pipe_context *base,
+       }
+       input_user_data[input_metadata->vertex_buffer_table_user_data_dword] =
+          (uint32_t)descriptor_address;
+-      ps5_flush_gpu_data(descriptor_resource->data,
+-                         descriptor_index * 16);
++      ps5_publish(descriptor_resource->data, descriptor_index * 16, 1);
+    }
+    if (tessellation_active &&
+        (!ps5_prepare_tessellation_buffers(context, input_metadata,
+@@ -10761,8 +10862,7 @@ ps5_draw_vbo_locked(struct pipe_context *base,
+       return;
+    }
+    if (descriptor_bytes[0])
+-      ps5_flush_gpu_data(((struct ps5_resource *)context->descriptor_storage[0])->data,
+-                         descriptor_bytes[0]);
++      ps5_publish_descriptors(context, context->vs, 0, descriptor_bytes[0]);
+    if (!tessellation_active &&
+        !ps5_prepare_vertex_storage(context, input_metadata, input_user_data,
+                                    input_user_data_count)) {
+@@ -10823,8 +10923,7 @@ ps5_draw_vbo_locked(struct pipe_context *base,
+       return;
+    }
+    if (descriptor_bytes[1])
+-      ps5_flush_gpu_data(((struct ps5_resource *)context->descriptor_storage[1])->data,
+-                         descriptor_bytes[1]);
++      ps5_publish_descriptors(context, context->fs, 1, descriptor_bytes[1]);
+    if (streamout_active &&
+        !ps5_prepare_streamout(
+           context, vertex_metadata, descriptor_resource, user_data,
+@@ -10955,7 +11054,7 @@ ps5_draw_vbo_locked(struct pipe_context *base,
+                                          vs_out_control_valid) != 0 ||
+        (PS5_ENABLE_VIEWPORT_ARRAY_CANDIDATE &&
+         ps5_agc_gate2_set_viewport_states(
+-           graphics.viewport, graphics.scissor, PS5_MAX_VIEWPORTS) != 0) ||
++           graphics.viewport, graphics.scissor, graphics.viewport_count) != 0) ||
+        (PS5_ENABLE_MRT_CANDIDATE
+           ? ps5_agc_gate2_set_graphics_state_mrt(
+                graphics.blend_control, color_target_count,
+@@ -11289,7 +11388,8 @@ ps5_draw_vbo_locked(struct pipe_context *base,
+    if (info->index_size) {
+       int rc;
+ 
+-      ps5_flush_batch_backing(
++      if (!PS5_FAST(BUFFERS) || index_resource->external_cpu_access)
++         ps5_flush_batch_backing(
+          index_resource->external_cpu_access ? NULL : flush_cache,
+          2 + PS5_MAX_TEXTURE_UNITS + PIPE_MAX_ATTRIBS,
+          index_resource->data + index_offset,
+@@ -12362,6 +12462,19 @@ ps5_deferred_batch_overlaps(const struct ps5_deferred_batch *batch,
+    return false;
+ }
+ 
++/* Remembers which batch pins a slot's resources. */
++static void
++ps5_note_batch_use(const struct ps5_deferred_slot *slot)
++{
++   const uint64_t number = ps5_submitted_sequence + 1; /* ps5_deferred's, once submitted */
++   for (unsigned stage = 0; stage < 3; ++stage)
++      if (slot->storage[stage])
++         ((struct ps5_resource *)slot->storage[stage])->last_batch = number;
++   for (unsigned i = 0; i < slot->retained_count; ++i)
++      if (slot->retained[i])
++         ((struct ps5_resource *)slot->retained[i])->last_batch = number;
++}
++
+ static void
+ ps5_draw_batch_drain_buffer(struct pipe_resource *base)
+ {
+@@ -12394,7 +12507,12 @@ ps5_draw_batch_drain_buffer(struct pipe_resource *base)
+       ++ps5_texture_publication_epoch;
+    /* ponytail: whole allocations, bounded by the batch capacity. Range tracking only
+     * if conservative alias/arena overlap becomes a measured bottleneck. */
+-   if (ps5_deferred_batch_overlaps(&ps5_deferred, buffer)) {
++   /* A buffer with its own memory is in use only by batches that pin it. */
++   const bool own = PS5_FAST(SYNC) && buffer && buffer->base.target == PIPE_BUFFER &&
++                    buffer->direct_start >= 0 && !buffer->external_cpu_access;
++   if (own && buffer->last_batch <= ps5_completed_sequence) {
++      /* never used, or everything that used it has finished */
++   } else if (ps5_deferred_batch_overlaps(&ps5_deferred, buffer)) {
+       ps5_draw_batch_flush_locked();
+       ps5_draw_batch_retire_locked(true);
+    } else {
+@@ -12507,6 +12625,7 @@ ps5_try_deferred_draw(struct pipe_context *base,
+    }
+    ps5_deferred.slots[slot].retained_count = ps5_batch_retain_resources(
+       context, info, ps5_deferred.slots[slot].retained);
++   ps5_note_batch_use(&ps5_deferred.slots[slot]);
+    ps5_deferred.slots[slot].occlusion_buffer = occlusion_buffer;
+    occlusion_buffer = NULL;
+    context->vertex_descriptor_table = ps5_deferred.slots[slot].storage[0];
+@@ -16502,6 +16621,7 @@ ps5_queue_compute(struct ps5_context *context, struct pipe_resource *const *buff
+       pipe_resource_reference(&pinned->retained[pinned->retained_count++], buffers[i]);
+    for (unsigned i = 0; i < written_count; ++i)
+       ((struct ps5_resource *)written[i])->gpu_written = true;
++   ps5_note_batch_use(pinned);
+    queued = true;
+    if (ps5_deferred.count == PS5_MULTIDRAW_BATCH_CAPACITY)
+       ps5_draw_batch_flush_locked();
+diff --git a/src/platform/ps5_agc_native_runtime.c b/src/platform/ps5_agc_native_runtime.c
+index 1cca2af..9f14ab1 100644
+--- a/src/platform/ps5_agc_native_runtime.c
++++ b/src/platform/ps5_agc_native_runtime.c
+@@ -65,8 +65,8 @@ static unsigned runtime_batch_probe_repeats(void)
+ }
+ #endif
+ 
+-static _Thread_local uint32_t runtime_ngg_ge_pc_alloc;
+-static _Thread_local uint32_t runtime_ngg_ge_pc_alloc_valid;
++static PS5_STATE_LOCAL uint32_t runtime_ngg_ge_pc_alloc;
++static PS5_STATE_LOCAL uint32_t runtime_ngg_ge_pc_alloc_valid;
+ 
+ int ps5_agc_gate2_set_ngg_control(uint32_t valid, uint32_t ge_pc_alloc)
+ {
+@@ -78,6 +78,11 @@ int ps5_agc_gate2_set_ngg_control(uint32_t valid, uint32_t ge_pc_alloc)
+     return 0;
+ }
+ 
++#if defined(PS5_FAST_H) && defined(PS5_NATIVE_TITLE_RUNTIME) && defined(PS5_MULTIDRAW_BATCH) && \
++    defined(AGC_RUNTIME_PACKAGES) && defined(AGC_TRIANGLE_SUBMIT) && !defined(PS5_ASYNC_NATIVE_PREP) && \
++    !defined(PS5_DRAW_GPU_TIMESTAMPS) && !defined(AGC_RUNTIME_DIAGNOSTICS)
++#define PS5_REUSE_STATE 1
++#endif
+ #if defined(AGC_RUNTIME_PACKAGES)
+ #define RUNTIME_MAX_VIEWPORTS 16
+ struct runtime_draw_inputs {
+@@ -108,7 +113,7 @@ struct runtime_draw_inputs {
+     uint32_t hs_rsrc2, ls_hs_config, tf_param;
+     unsigned patch_vertices;
+ };
+-static _Thread_local struct runtime_draw_inputs runtime_draw_state = {
++static PS5_STATE_LOCAL struct runtime_draw_inputs runtime_draw_state = {
+     .index_size = sizeof(uint16_t), .primitive_type = 4, .draw_count = 3,
+     .depth_samples = 1, .target_mask = 0xf,
+     .color_control = 0x00cc0010,
+@@ -918,7 +923,7 @@ typedef struct video_api {
+ static int load_apis(void *agc_module, void *driver_module,
+                      void *video_module, agc_api_t *agc, video_api_t *video);
+ 
+-static _Thread_local volatile unsigned out_of_space;
++static PS5_STATE_LOCAL volatile unsigned out_of_space;
+ static uint8_t command_out_of_space(agc_command_buffer_t *, uint32_t, void *);
+ 
+ #if defined(AGC_RUNTIME_PACKAGES)
+@@ -1089,7 +1094,7 @@ static struct runtime_work_allocation {
+     void *memory;
+     int64_t direct;
+     size_t bytes;
+-} runtime_work_free[PS5_MULTIDRAW_BATCH_CAPACITY * PS5_INFLIGHT_BATCH_CAPACITY];
++} runtime_work_free[PS5_MULTIDRAW_BATCH_CAPACITY * (PS5_INFLIGHT_BATCH_CAPACITY + 1)];
+ static unsigned runtime_work_free_count;
+ static size_t runtime_work_free_bytes;
+ 
+@@ -1120,8 +1125,15 @@ static uint64_t runtime_pair_scan_hits, runtime_pair_full;
+ /* Prepared draws write every emitted command and own only these mutable state
+  * pages. Shader code lives in the pair allocation; unused command capacity is
+  * neither executed nor an upload. Downward scratch is published separately. */
++static int runtime_batch_active;
+ static void runtime_prepared_work_clear(uint8_t *memory)
+ {
++    /* Every register table is written before a packet refers to it. Only the
++     * completion marker is read without being written by this draw. */
++    if (PS5_FAST(RANGES)) {
++        memset(memory + 0x6fc0, 0, 64);
++        return;
++    }
+     memset(memory + 0x4000, 0, 0x4000);
+ }
+ 
+@@ -1133,6 +1145,23 @@ static int runtime_prepared_work_publish(uint8_t *memory,
+         command->up < command->bottom || command->down < command->up ||
+         command->down > command->top)
+         return -1;
++    if (PS5_FAST(RANGES)) {
++        /* The tables the packets name, the marker and the barrier's scratch.
++         * validate_indirect_register_tables has just checked these packets. */
++        for (const uint32_t *at = command->bottom; at < command->up;) {
++            const uint32_t header = *at, opcode = header >> 8 & 0xffu;
++            if (header >> 30 == 3 && (opcode == 0x63u || opcode == 0x64u || opcode == 0x9fu))
++                ps5_publish_lines((const void *)(uintptr_t)(at[1] | (uint64_t)at[2] << 32),
++                                  (size_t)at[4] * sizeof(agc_register_t), 1);
++            at += header >> 30 == 2 ? 1u : (header >> 16 & 0x3fffu) + 2u;
++        }
++        ps5_publish_lines(memory + 0x6fc0, 64, 0);
++        ps5_publish_lines(command->down, (size_t)(command->top - command->down) * 4, 0);
++        /* A batch writes back its commands once, where they are submitted. */
++        if (!runtime_batch_active)
++            flush_gpu_data(command->bottom, (size_t)(command->up - command->bottom) * 4);
++        return 0;
++    }
+     flush_gpu_data(memory + 0x4000, 0x4000);
+     flush_gpu_data(command->bottom, (size_t)(command->up - command->bottom) * 4);
+     flush_gpu_data(command->down, (size_t)(command->top - command->down) * 4);
+@@ -1283,7 +1312,10 @@ static int runtime_work_take(size_t bytes, void **memory, int64_t *direct)
+ 
+ static int runtime_work_put(void *memory, int64_t direct, size_t bytes)
+ {
+-    const size_t limit = 64u * 1024u * 1024u;
++    /* All draws that can be in flight: with less, every draw above it asks the
++     * kernel for memory and gives it back. */
++    const size_t limit = PS5_FAST(RANGES) ? (size_t)WORK_BYTES * PS5_MULTIDRAW_BATCH_CAPACITY *
++        (PS5_INFLIGHT_BATCH_CAPACITY + 1) : 64u * 1024u * 1024u;
+     RUNTIME_WORK_LOCK();
+     if (runtime_work_free_count < sizeof(runtime_work_free) / sizeof(runtime_work_free[0]) &&
+         bytes <= limit && runtime_work_free_bytes <= limit - bytes) {
+@@ -1412,6 +1444,8 @@ static struct runtime_batch_entry {
+     volatile uint64_t *marker;
+     uint32_t expected;
+     uint32_t completion_offset, command_capacity, upload_prefix_words;
++    const void *state; /* same value = same state packets, at these words */
++    uint16_t tables_begin, tables_end, state_begin, state_end;
+     const volatile uint64_t *ticks;
+ } runtime_batch_entries[PS5_MULTIDRAW_BATCH_CAPACITY];
+ static struct runtime_pending_batch {
+@@ -1434,6 +1468,7 @@ static struct {
+ } runtime_queue_profile;
+ #endif
+ static int runtime_batch_active, runtime_batch_faulted;
++static unsigned runtime_batch_generation;
+ static int runtime_batch_fixed_framebuffer;
+ static int runtime_batch_append(const agc_api_t *, const struct runtime_batch_entry *);
+ 
+@@ -1659,6 +1694,7 @@ int ps5_agc_gate2_batch_begin(void)
+     if (runtime_batch_active || runtime_batch_count || runtime_batch_faulted)
+         return -1;
+     runtime_batch_active = 1;
++    ++runtime_batch_generation;
+     runtime_batch_fixed_framebuffer = 0;
+     return 0;
+ }
+@@ -1707,6 +1743,18 @@ static int runtime_batch_queue(const agc_api_t *api,
+     return runtime_batch_append(api, entry);
+ }
+ 
++/* Commands are written back even when the GPU is trusted to see the cache:
++ * the front end reads them, and RADV does the same. */
++static void runtime_flush_commands(const void *words, size_t bytes)
++{
++    uintptr_t at = (uintptr_t)words & ~(uintptr_t)63;
++#ifdef PS5_PUBLISH_HOOK
++    PS5_PUBLISH_HOOK(words, bytes);
++#endif
++    for (; at < (uintptr_t)words + bytes; at += 64)
++        __asm__ volatile("clflushopt (%0)" : : "r"(at) : "memory");
++}
++
+ /* Keep draw bodies and their dependency barriers. Fixed-framebuffer batches
+  * may also move their post-draw color/depth releases to the group boundary;
+  * all other batches retain those releases per draw. No allocation is freed. */
+@@ -1714,12 +1762,14 @@ static unsigned runtime_batch_combine(void)
+ {
+     unsigned groups = 0;
+     struct runtime_batch_entry *leader = NULL;
++    const void *state = NULL; /* set by the last draw of the current group */
+     for (unsigned i = 0; i < runtime_batch_count; ++i) {
+         struct runtime_batch_entry *entry = &runtime_batch_entries[i];
+         if (!entry->completion_offset ||
+             entry->completion_offset >= entry->submit.word_count ||
+             entry->submit.word_count > entry->command_capacity) {
+             leader = NULL;
++            state = NULL;
+             ++groups;
+             continue;
+         }
+@@ -1729,6 +1779,27 @@ static unsigned runtime_batch_combine(void)
+         uint32_t skip = leader && leader->upload_prefix_words &&
+             entry->upload_prefix_words < entry->completion_offset
+                 ? entry->upload_prefix_words : 0;
++        if (PS5_FAST(GROUP) && leader && skip && entry->state && entry->state == state &&
++            entry->tables_begin == skip) {
++            /* The registers still hold this draw's state: copy only its user
++             * data and what follows the state. */
++            const uint32_t user = entry->state_begin - entry->tables_end;
++            const uint32_t rest = entry->submit.word_count - entry->state_end;
++            if (entry->submit.flag == leader->submit.flag &&
++                user + rest <= leader->command_capacity - leader->completion_offset) {
++                uint32_t *to = (uint32_t *)leader->submit.words + leader->completion_offset;
++                const uint32_t *from = entry->submit.words;
++                memcpy(to, from + entry->tables_end, user * sizeof(uint32_t));
++                memcpy(to + user, from + entry->state_end, rest * sizeof(uint32_t));
++                leader->submit.word_count = leader->completion_offset + user + rest;
++                leader->completion_offset += user + entry->completion_offset - entry->state_end;
++                leader->marker = entry->marker;
++                leader->expected = entry->expected;
++                entry->submit.word_count = 0;
++                continue;
++            }
++        }
++        state = entry->state;
+         uint32_t append_words = entry->submit.word_count - skip;
+         if (!leader || entry->submit.flag != leader->submit.flag ||
+             append_words > leader->command_capacity - leader->completion_offset) {
+@@ -1746,7 +1817,15 @@ static unsigned runtime_batch_combine(void)
+         leader->expected = entry->expected;
+         entry->submit.word_count = 0; /* Retain allocation; leader retires it. */
+     }
+-    if (groups < runtime_batch_count)
++    if (PS5_FAST(RANGES)) {
++        /* Always: the draws left this to the submission. The fences also order
++         * the tables, descriptors and buffer ranges written back before. */
++        for (unsigned i = 0; i < runtime_batch_count; ++i)
++            if (runtime_batch_entries[i].submit.word_count)
++                runtime_flush_commands(runtime_batch_entries[i].submit.words,
++                    (size_t)runtime_batch_entries[i].submit.word_count * sizeof(uint32_t));
++        __asm__ volatile("mfence" : : : "memory");
++    } else if (groups < runtime_batch_count)
+         for (unsigned i = 0; i < runtime_batch_count; ++i)
+             if (runtime_batch_entries[i].submit.word_count)
+                 flush_gpu_data(runtime_batch_entries[i].submit.words,
+@@ -2169,6 +2248,7 @@ int ps5_agc_gate2_batch_present(unsigned buffer_index)
+     if (!runtime_video_registered || runtime_video_handle < 0 ||
+         !runtime_video_api.get_flip_status || runtime_video_wait_idle() != 0)
+         return -1;
++    ++runtime_batch_generation; /* a later draw must wait for this flip itself */
+     struct runtime_batch_entry *entry = &runtime_batch_entries[runtime_batch_count - 1];
+     uint32_t *words = entry->submit.words;
+     if (!words || (uintptr_t)words < (uintptr_t)entry->memory ||
+@@ -3177,6 +3257,13 @@ static int append_target_state(agc_register_t *cx, uint32_t *cx_count,
+ 
+     if (!blocks || !blocks[0])
+         return -1;
++    /* The library's defaults never change, so look them up once. */
++    static PS5_STATE_LOCAL agc_register_t known[16];
++    static PS5_STATE_LOCAL const void *known_from;
++    if (PS5_FAST(RANGES) && known_from == defaults) {
++        memcpy(cx, known, sizeof(known));
++        goto have_defaults;
++    }
+     for (index = 0; index < 16; ++index)
+         cx[index] = (agc_register_t){target_offsets[index], 0, 0};
+     /* Read each default once instead of rescanning the table for every target
+@@ -3209,6 +3296,9 @@ static int append_target_state(agc_register_t *cx, uint32_t *cx_count,
+     }
+     if (found != 0xffffu)
+         return -1;
++    memcpy(known, cx, sizeof(known));
++    known_from = defaults;
++have_defaults:
+ 
+     cx[0].value = (uint32_t)((uintptr_t)target >> 8);
+     cx[1].value &= 0xfc001fffu;
+@@ -3673,12 +3763,154 @@ static int run_frame_slot_test(const agc_api_t *agc, const video_api_t *video,
+ }
+ #endif
+ 
++#ifdef PS5_REUSE_STATE
++/* The last draw that wrote its own register tables. Its memory stays until the
++ * whole batch has retired, so later draws of the batch may point at them. */
++static struct {
++    unsigned generation;
++    const void *tables;
++    struct runtime_draw_inputs inputs;
++    struct ps5_agc_backend_draw_state backend;
++    uint32_t ngg_valid, ngg_value;
++    const struct runtime_shader_pair *pair;
++    uint32_t table_count, state_count, table_words[64], state_words[32];
++    agc_api_t api;
++} runtime_reuse;
++
++static void runtime_reuse_record(const agc_api_t *api, const struct runtime_shader_pair *pair,
++                                 struct runtime_batch_entry *entry)
++{
++    const uint32_t *words = entry->submit.words;
++    const uint32_t tables = entry->tables_end - entry->tables_begin;
++    const uint32_t state = entry->state_end - entry->state_begin;
++    runtime_reuse.generation = 0;
++    if (!PS5_FAST(STATE) || !PS5_FAST(RANGES) || tables > 64 || state > 32 ||
++        !entry->completion_offset)
++        return;
++    entry->state = entry->memory;
++    runtime_reuse.tables = entry->memory;
++    runtime_reuse.inputs = runtime_draw_state;
++    runtime_reuse.backend = ps5_agc_draw_state;
++    runtime_reuse.ngg_valid = runtime_ngg_ge_pc_alloc_valid;
++    runtime_reuse.ngg_value = runtime_ngg_ge_pc_alloc;
++    runtime_reuse.pair = pair;
++    runtime_reuse.table_count = tables;
++    runtime_reuse.state_count = state;
++    memcpy(runtime_reuse.table_words, words + entry->tables_begin, tables * sizeof(*words));
++    memcpy(runtime_reuse.state_words, words + entry->state_begin, state * sizeof(*words));
++    runtime_reuse.api = *api;
++    runtime_reuse.generation = runtime_batch_generation;
++}
++
++static int runtime_reuse_matches(void)
++{
++    const struct runtime_draw_inputs *a = &runtime_reuse.inputs, *b = &runtime_draw_state;
++    const struct runtime_shader_pair *pair = runtime_reuse.pair;
++#define SAME(from, to) !memcmp((const char *)a + offsetof(struct runtime_draw_inputs, from), \
++                               (const char *)b + offsetof(struct runtime_draw_inputs, from), \
++                               offsetof(struct runtime_draw_inputs, to) - offsetof(struct runtime_draw_inputs, from))
++    /* All inputs but user data, indices and counts, which every draw emits. */
++    return runtime_batch_active && runtime_batch_count && PS5_FAST(STATE) && PS5_FAST(RANGES) &&
++        runtime_reuse.generation == runtime_batch_generation &&
++        !b->hs_package && !ps5_agc_streamout_enabled() &&
++        runtime_reuse.ngg_valid == runtime_ngg_ge_pc_alloc_valid &&
++        runtime_reuse.ngg_value == runtime_ngg_ge_pc_alloc &&
++        SAME(vs_package, vertex_user_data) && a->primitive_type == b->primitive_type &&
++        SAME(depth_buffer, viewport) && a->viewport_count == b->viewport_count &&
++        !memcmp(a->viewport, b->viewport, b->viewport_count * sizeof(b->viewport[0])) &&
++        !memcmp(a->scissor, b->scissor, b->viewport_count * sizeof(b->scissor[0])) &&
++        SAME(generic_scissor, viewport_count) && SAME(rasterizer_control, hs_rsrc2) &&
++        !memcmp(&runtime_reuse.backend, &ps5_agc_draw_state, sizeof(ps5_agc_draw_state)) &&
++        /* A package may be freed and its address used again. */
++        !memcmp(pair->source, b->vs_package, pair->vs_size) &&
++        !memcmp(pair->source + pair->vs_size, b->ps_package, pair->ps_size);
++#undef SAME
++}
++
++/* The draw path below for a draw with the previous draw's state. Returns -1,
++ * with nothing changed, if the complete path has to do it. */
++static int runtime_reuse_draw(void)
++{
++    const agc_api_t *agc = &runtime_reuse.api;
++    uint8_t *memory = NULL;
++    int64_t direct = -1;
++    if (!runtime_reuse_matches() || !runtime_work_take(WORK_BYTES, (void **)&memory, &direct))
++        return -1;
++    runtime_prepared_work_clear(memory);
++    uint32_t *words = (uint32_t *)(memory + 0x8000);
++    volatile uint64_t *marker = (volatile uint64_t *)(memory + 0x6ff0);
++    const uint32_t value = (uint32_t)runtime_next_render_marker();
++    agc_command_buffer_t command = {
++        .bottom = words, .top = words + COMMAND_BYTES / sizeof(*words), .up = words,
++        .down = words + COMMAND_BYTES / sizeof(*words), .callback = (uintptr_t)command_out_of_space,
++    };
++    struct runtime_batch_entry entry = {
++        .submit = {.words = words}, .memory = memory, .direct = direct, .bytes = WORK_BYTES,
++        .marker = marker, .expected = value, .state = runtime_reuse.tables,
++    };
++    out_of_space = 0;
++    if (!runtime_acquire_cpu_uploads(&command, memory, WORK_BYTES))
++        goto fail;
++    entry.upload_prefix_words = entry.tables_begin = (uint16_t)(command.up - words);
++    memcpy(command.up, runtime_reuse.table_words, runtime_reuse.table_count * sizeof(*words));
++    command.up += runtime_reuse.table_count;
++    entry.tables_end = (uint16_t)(command.up - words);
++    if (runtime_vertex_user_data_count)
++        agc->set_sh_direct(&command, 0x8c, runtime_vertex_user_data, runtime_vertex_user_data_count);
++    if (runtime_pixel_user_data_count)
++        agc->set_sh_direct(&command, 0x0c, runtime_pixel_user_data, runtime_pixel_user_data_count);
++    entry.state_begin = (uint16_t)(command.up - words);
++    memcpy(command.up, runtime_reuse.state_words, runtime_reuse.state_count * sizeof(*words));
++    command.up += runtime_reuse.state_count;
++    entry.state_end = (uint16_t)(command.up - words);
++    if (runtime_index_buffer) {
++        agc->set_index_size(&command, runtime_index_size == sizeof(uint32_t) ?
++                            AGC_INDEX_SIZE_32 : AGC_INDEX_SIZE_16, 0);
++        agc->set_index_buffer(&command, (void *)runtime_index_buffer);
++        agc->set_index_count(&command, runtime_index_count);
++        if (!agc->draw_index(&command, runtime_index_count, (void *)runtime_index_buffer, 0))
++            goto fail;
++    } else if (!agc->draw_auto(&command, runtime_draw_count, 2))
++        goto fail;
++    const uint32_t draw_words = (uint32_t)(command.up - words);
++    if (runtime_batch_fixed_framebuffer && PS5_AGC_POST_DRAW_BARRIER_WORDS < draw_words)
++        entry.completion_offset = draw_words - PS5_AGC_POST_DRAW_BARRIER_WORDS;
++    if (!agc->release_mem(&command, 45, 12, 1, 0, NULL, 0, 0, 0, 1, 0, 0))
++        goto fail;
++    if (!entry.completion_offset)
++        entry.completion_offset = (uint32_t)(command.up - words);
++    if (!agc->release_mem(&command, 43, 12, 1, 0, NULL, 0, 0, 0, 1, 0, 0) ||
++        !runtime_release_completion(agc, &command, marker, value) ||
++        out_of_space || command.up > command.down || command.down > command.top ||
++        command.up - words > 0xffff)
++        goto fail;
++    entry.submit.word_count = (uint32_t)(command.up - words);
++    entry.command_capacity = (uint32_t)(command.down - words);
++    ps5_publish_lines(memory + 0x6fc0, 64, 0);
++    ps5_publish_lines(command.down, (size_t)(command.top - command.down) * 4, 0);
++    if (runtime_batch_append(agc, &entry) == 0) {
++        ps5_times.reused_state++;
++        return 0;
++    }
++fail:
++    runtime_reuse.generation = 0;
++    if (runtime_work_put(memory, direct, WORK_BYTES) != 0)
++        abort();
++    return -1;
++}
++#endif
++
+ int main(void)
+ {
+ #ifdef PS5_MULTIDRAW_BATCH
+     if (runtime_batch_faulted)
+         return 1;
+ #endif
++#ifdef PS5_REUSE_STATE
++    if (runtime_reuse_draw() == 0)
++        return 0;
++    ps5_times.full_state++;
++#endif
+ #ifdef PS5_DRAW_BATCH_PROBE
+     const unsigned batch_repeats = runtime_batch_probe_repeats();
+     int64_t batch_wait_ns = 0;
+@@ -4504,7 +4736,10 @@ int main(void)
+         runtime_depth_buffer_size >= DEPTH_BYTES)
+         append_depth_target_state(cx, &cx_count, runtime_depth_buffer,
+                                   runtime_stencil_buffer);
+-    if (getenv("PSBC_DEBUG_IO"))
++    static int debug_io = -1;
++    if (debug_io < 0)
++        debug_io = getenv("PSBC_DEBUG_IO") != NULL;
++    if (debug_io)
+         printf("[ps5-linkage] vs-out=%08x ps-in=%08x inputs=%08x/%08x/%08x/%08x\n",
+                last_register_value(cx, cx_count, 0x1b1),
+                last_register_value(cx, cx_count, 0x1b6),
+@@ -4534,6 +4769,9 @@ int main(void)
+ #ifndef PS5_DRAW_GPU_TIMESTAMPS
+     upload_prefix_words = (uint32_t)(command.up - words);
+ #endif
++#endif
++#ifdef PS5_REUSE_STATE
++    const uint32_t tables_begin = (uint32_t)(command.up - words);
+ #endif
+     agc.set_cx(&command, cx, cx_count);
+ #if defined(AGC_BLEND_VARIANT)
+@@ -4542,6 +4780,9 @@ int main(void)
+     if (!set_linkage_uc_state(&agc, &command, memory))
+         goto receipt;
+     agc.set_sh(&command, sh, sh_count);
++#ifdef PS5_REUSE_STATE
++    const uint32_t tables_end = (uint32_t)(command.up - words);
++#endif
+ #ifdef AGC_RUNTIME_PACKAGES
+     if (runtime_hs_package) {
+         uintptr_t descriptors = (uintptr_t)(memory + tess_descriptors_at);
+@@ -4561,6 +4802,9 @@ int main(void)
+     if (runtime_pixel_user_data_count)
+         agc.set_sh_direct(&command, 0x0c, runtime_pixel_user_data,
+                           runtime_pixel_user_data_count);
++#ifdef PS5_REUSE_STATE
++    const uint32_t state_begin = (uint32_t)(command.up - words);
++#endif
+     /* A color-only pass must disable the preceding pass's depth/stencil
+      * writes, including when both passes share a deferred command stream. */
+     {
+@@ -4707,6 +4951,9 @@ int main(void)
+         }
+         agc.set_cx(&command, graphics_state, graphics_count);
+     }
++#ifdef PS5_REUSE_STATE
++    const uint32_t state_end = (uint32_t)(command.up - words);
++#endif
+ #endif
+ #if defined(AGC_DEPTH_TEST_VARIANT)
+     {
+@@ -5093,6 +5340,15 @@ int main(void)
+             entry.upload_prefix_words = upload_prefix_words;
+             entry.command_capacity = (uint32_t)(command.down - words);
+         }
++#ifdef PS5_REUSE_STATE
++        entry.tables_begin = (uint16_t)tables_begin;
++        entry.tables_end = (uint16_t)tables_end;
++        entry.state_begin = (uint16_t)state_begin;
++        entry.state_end = (uint16_t)state_end;
++        runtime_reuse.generation = 0;
++        if (prepared)
++            runtime_reuse_record(&agc, prepared, &entry);
++#endif
+         if (runtime_batch_queue(&agc, &entry) != 0)
+             goto receipt;
+         memory = NULL;
+diff --git a/src/platform/ps5_agc_runtime_backend.c b/src/platform/ps5_agc_runtime_backend.c
+index 27d0b0a..6941362 100644
+--- a/src/platform/ps5_agc_runtime_backend.c
++++ b/src/platform/ps5_agc_runtime_backend.c
+@@ -6,8 +6,18 @@
+ #include <stdbool.h>
+ #include <stdint.h>
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ #include "ps5_screen.h"
++#include "ps5_fast.h"
++
++/* Everything here runs under the driver's queue lock, unless draws are prepared
++ * by worker threads. Without workers plain statics save the thread lookups. */
++#ifdef PS5_ASYNC_NATIVE_PREP
++#define PS5_STATE_LOCAL _Thread_local
++#else
++#define PS5_STATE_LOCAL
++#endif
+ 
+ #ifdef PS5_RUNTIME_QUIET
+ static int
+@@ -67,10 +77,10 @@ static int ps5_agc_find_register(const struct ps5_agc_register *, uint32_t,
+ _Static_assert(sizeof(struct ps5_agc_register) == 8,
+                "unexpected AGC register record size");
+ 
+-static _Thread_local ps5_agc_set_instances_fn ps5_agc_set_instances;
+-static _Thread_local ps5_agc_draw_auto_fn ps5_agc_draw_auto;
+-static _Thread_local ps5_agc_draw_index_fn ps5_agc_draw_index;
+-static _Thread_local ps5_agc_set_cx_fn ps5_agc_set_cx;
++static PS5_STATE_LOCAL ps5_agc_set_instances_fn ps5_agc_set_instances;
++static PS5_STATE_LOCAL ps5_agc_draw_auto_fn ps5_agc_draw_auto;
++static PS5_STATE_LOCAL ps5_agc_draw_index_fn ps5_agc_draw_index;
++static PS5_STATE_LOCAL ps5_agc_set_cx_fn ps5_agc_set_cx;
+ struct ps5_agc_backend_draw_state {
+    uint32_t instance_count;
+    void *mrt_targets[PS5_AGC_MRT_TARGETS];
+@@ -101,7 +111,7 @@ struct ps5_agc_backend_draw_state {
+    uint32_t depth_width, depth_height;
+    const void *border_color_table;
+ };
+-static _Thread_local struct ps5_agc_backend_draw_state ps5_agc_draw_state = {
++static PS5_STATE_LOCAL struct ps5_agc_backend_draw_state ps5_agc_draw_state = {
+    .instance_count = 1,
+    .mrt_color_info = {0x8028, 0x8028, 0x8028, 0x8028,
+                       0x8028, 0x8028, 0x8028, 0x8028},
+@@ -146,7 +156,39 @@ static _Thread_local struct ps5_agc_backend_draw_state ps5_agc_draw_state = {
+ #define ps5_agc_depth_width ps5_agc_draw_state.depth_width
+ #define ps5_agc_depth_height ps5_agc_draw_state.depth_height
+ #define ps5_agc_border_color_table ps5_agc_draw_state.border_color_table
+-static _Thread_local uint32_t ps5_agc_post_draw_barrier_words;
++/* The chosen shortcuts and the times of ps5_fast.h. */
++unsigned ps5_fast = PS5_FAST_DEFAULT, ps5_fast_clwb;
++struct ps5_opengl_times ps5_times;
++int ps5_times_on;
++
++void
++ps5_opengl_set_fast(unsigned bits)
++{
++   unsigned a, b = 0, c, d;
++   __asm__("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(7), "c"(0));
++   ps5_screen_submit_lock(NULL); /* nothing recorded with the old choice is left */
++   ps5_fast = bits;
++   ps5_fast_clwb = (bits & PS5_FAST_CLWB) && (b >> 24 & 1);
++   ps5_screen_submit_unlock(NULL);
++}
++
++void
++ps5_opengl_times(struct ps5_opengl_times *out, int on)
++{
++   *out = ps5_times;
++   memset(&ps5_times, 0, sizeof(ps5_times));
++   ps5_times_on = on;
++}
++
++__attribute__((constructor)) static void
++ps5_fast_from_environment(void)
++{
++   const char *text = getenv("PS5GL_FAST");
++   if (text)
++      ps5_fast = (unsigned)strtoul(text, NULL, 0) & ~(unsigned)PS5_FAST_CLWB;
++}
++
++static PS5_STATE_LOCAL uint32_t ps5_agc_post_draw_barrier_words;
+ #define PS5_AGC_POST_DRAW_BARRIER_WORDS ps5_agc_post_draw_barrier_words
+ 
+ static bool
+@@ -172,10 +214,49 @@ ps5_agc_replace_or_append_register(struct ps5_agc_register *records,
+    return 0;
+ }
+ 
++/* One pass over a table answers all lookups into it. Tables grow only through
++ * the functions below, which keep the positions up to date. */
++static PS5_STATE_LOCAL struct {
++   const struct ps5_agc_register *records;
++   uint32_t count, stamp;
++   uint32_t seen[0x400]; /* stamp << 9 | position */
++} ps5_agc_index;
++
++static void
++ps5_agc_index_add(uint32_t position, uint16_t offset)
++{
++   if (offset < 0x400 && ps5_agc_index.seen[offset] >> 9 != ps5_agc_index.stamp)
++      ps5_agc_index.seen[offset] = ps5_agc_index.stamp << 9 | position;
++}
++
++static void
++ps5_agc_index_begin(const struct ps5_agc_register *records, uint32_t count)
++{
++   ps5_agc_index.records = NULL;
++   if (!PS5_FAST(RANGES) || !records || count > PS5_AGC_CX_RECORD_CAPACITY)
++      return;
++   if (++ps5_agc_index.stamp >> 23) {
++      memset(ps5_agc_index.seen, 0, sizeof(ps5_agc_index.seen));
++      ps5_agc_index.stamp = 1;
++   }
++   for (uint32_t i = 0; i < count; ++i)
++      ps5_agc_index_add(i, records[i].offset);
++   ps5_agc_index.records = records;
++   ps5_agc_index.count = count;
++}
++
+ static int
+ ps5_agc_find_register(const struct ps5_agc_register *records, uint32_t count,
+                       uint16_t offset)
+ {
++   if (records && records == ps5_agc_index.records && offset < 0x400) {
++      while (ps5_agc_index.count < count) {
++         ps5_agc_index_add(ps5_agc_index.count, records[ps5_agc_index.count].offset);
++         ps5_agc_index.count++;
++      }
++      const uint32_t seen = ps5_agc_index.seen[offset];
++      return seen >> 9 == ps5_agc_index.stamp ? (int)(seen & 511u) : -1;
++   }
+    for (uint32_t i = 0; i < count; ++i) {
+       if (records[i].offset == offset)
+          return (int)i;
+@@ -579,13 +660,14 @@ ps5_agc_set_cx_mrt(void *command, const void *table, uint32_t count)
+ {
+    /* Cache only full graphics tables. Small dynamic overrides must not evict
+     * them. Key all input bytes and backend state: no pointer-identity shortcut. */
+-   static _Thread_local struct {
++   static PS5_STATE_LOCAL struct {
+       bool valid;
+       uint32_t input_count, output_count;
+       struct ps5_agc_backend_draw_state state;
+       struct ps5_agc_register input[PS5_AGC_CX_RECORD_CAPACITY];
+       struct ps5_agc_register output[PS5_AGC_CX_RECORD_CAPACITY];
+    } cache;
++   ps5_agc_index_begin(table, count);
+    const bool eligible = table && count <= PS5_AGC_CX_RECORD_CAPACITY &&
+       ps5_agc_find_register(table, count, 0x0318u) >= 0 &&
+       ps5_agc_find_register(table, count, 0x02d5u) >= 0;
+diff --git a/src/platform/ps5_fast.h b/src/platform/ps5_fast.h
+new file mode 100644
+index 0000000..bd4a3f5
+--- /dev/null
++++ b/src/platform/ps5_fast.h
+@@ -0,0 +1,84 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* CPU-side shortcuts of the draw path. Each one has a bit, so that a wrong
++ * picture can be tracked down by turning off one at a time: PS5GL_FAST=<number>
++ * in the environment, or ps5_opengl_set_fast(). 0 is the original behaviour. */
++#ifndef PS5_FAST_H
++#define PS5_FAST_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++enum {
++    /* Clear and write back only the bytes the GPU reads, with one fence per
++     * submission instead of two per range. */
++    PS5_FAST_RANGES = 1,
++    /* A draw whose state equals the previous draw's in the same batch refers
++     * to that draw's register tables. */
++    PS5_FAST_STATE = 2,
++    /* Do not read the indices of every draw. Vertex records come from the
++     * buffer's size, as in radeonsi, and ordinary buffers are written back
++     * where they are written, not again at every draw. */
++    PS5_FAST_BUFFERS = 4,
++    /* Viewports 1-15 only for shaders that select a viewport. */
++    PS5_FAST_VIEWPORT = 8,
++    /* Skip batches that cannot use a resource when the CPU accesses it. */
++    PS5_FAST_SYNC = 16,
++    /* Convert and write back only the touched part of a texture. */
++    PS5_FAST_UPLOAD = 32,
++    /* CLWB for tables only the CPU writes: the lines stay in the cache. */
++    PS5_FAST_CLWB = 64,
++    /* Trust that the GPU sees the CPU's cache (RADV does on this console) and
++     * write back only commands. Off until the probe has shown it. */
++    PS5_FAST_COHERENT = 128,
++    /* Draws that share one submission and the same state set it once. */
++    PS5_FAST_GROUP = 256,
++};
++#ifndef PS5_FAST_DEFAULT
++#define PS5_FAST_DEFAULT (63u | PS5_FAST_GROUP)
++#endif
++extern unsigned ps5_fast;       /* the bits above */
++extern unsigned ps5_fast_clwb;  /* 1 if chosen and the CPU has it */
++extern void ps5_opengl_set_fast(unsigned bits);
++
++#define PS5_FAST(name) (ps5_fast & PS5_FAST_##name)
++
++/* Writes lines back without waiting. The caller's submission fence, or
++ * ps5_publish_fence(), orders them before anything that follows. */
++static inline void ps5_publish_lines(const void *data, size_t bytes, int keep)
++{
++    uintptr_t at = (uintptr_t)data & ~(uintptr_t)63;
++    const uintptr_t end = (uintptr_t)data + bytes;
++#ifdef PS5_PUBLISH_HOOK
++    PS5_PUBLISH_HOOK(data, bytes);
++#endif
++    if (!bytes || PS5_FAST(COHERENT))
++        return;
++    if (keep && ps5_fast_clwb)
++        for (; at < end; at += 64)
++            __asm__ volatile("clwb (%0)" : : "r"(at) : "memory");
++    else
++        for (; at < end; at += 64)
++            __asm__ volatile("clflushopt (%0)" : : "r"(at) : "memory");
++}
++static inline void ps5_publish_fence(void)
++{
++    __asm__ volatile("sfence" : : : "memory");
++}
++
++/* CPU time per section, for the probe: two rdtsc per section, off by default. */
++enum { PS5_TIME_DRAW, PS5_TIME_CHECK, PS5_TIME_COPY, PS5_TIME_STATE, PS5_TIME_BINDINGS,
++       PS5_TIME_COMMANDS, PS5_TIME_SUBMIT, PS5_TIME_RETIRE, PS5_TIME_SYNC, PS5_TIME_UPLOAD,
++       PS5_TIME_WAIT_LOCK, PS5_TIME_SECTIONS };
++struct ps5_opengl_times { uint64_t cycles[PS5_TIME_SECTIONS], calls[PS5_TIME_SECTIONS], reused_state, full_state; };
++extern struct ps5_opengl_times ps5_times;
++extern int ps5_times_on;
++extern void ps5_opengl_times(struct ps5_opengl_times *out, int on); /* reads, resets, switches */
++static inline uint64_t ps5_time_begin(void) { return ps5_times_on ? __builtin_ia32_rdtsc() : 0; }
++static inline void ps5_time_end(unsigned section, uint64_t start)
++{
++    if (!start)
++        return;
++    __atomic_fetch_add(&ps5_times.cycles[section], __builtin_ia32_rdtsc() - start, __ATOMIC_RELAXED);
++    __atomic_fetch_add(&ps5_times.calls[section], 1, __ATOMIC_RELAXED);
++}
++#endif
+-- 
+2.98.0
+

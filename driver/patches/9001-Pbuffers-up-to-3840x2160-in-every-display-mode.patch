@@ -1,0 +1,56 @@
+From 28d8d62c321ec821ffdb28a991e2f00f53485486 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 16:06:30 -0500
+Subject: [PATCH] Pbuffers up to 3840x2160 in every display mode
+
+---
+ src/egl/ps5_egl.c | 19 +++++++++++--------
+ 1 file changed, 11 insertions(+), 8 deletions(-)
+
+diff --git a/src/egl/ps5_egl.c b/src/egl/ps5_egl.c
+index 07ebaed..00d3ad7 100644
+--- a/src/egl/ps5_egl.c
++++ b/src/egl/ps5_egl.c
+@@ -29,6 +29,9 @@
+ #define PS5_EGL_SURFACE_MAGIC UINT32_C(0x50455346)
+ #define PS5_EGL_WIDTH ((EGLint)PS5_SCANOUT_WIDTH)
+ #define PS5_EGL_HEIGHT ((EGLint)PS5_SCANOUT_HEIGHT)
++/* Pbuffers are ordinary render targets: their limit is the largest picture, not the selected display mode. */
++#define PS5_PBUFFER_MAX_WIDTH 3840
++#define PS5_PBUFFER_MAX_HEIGHT 2160
+ #ifndef PS5_ENABLE_COMPRESSED_FALLBACK_CANDIDATE
+ #define PS5_ENABLE_COMPRESSED_FALLBACK_CANDIDATE 0
+ #endif
+@@ -809,9 +812,9 @@ eglGetConfigAttrib(EGLDisplay display, EGLConfig config, EGLint attribute,
+    case EGL_LUMINANCE_SIZE:
+    case EGL_ALPHA_MASK_SIZE: *value = 0; break;
+    case EGL_CONFORMANT: *value = desc->conformant; break;
+-   case EGL_MAX_PBUFFER_WIDTH: *value = PS5_EGL_WIDTH; break;
+-   case EGL_MAX_PBUFFER_HEIGHT: *value = PS5_EGL_HEIGHT; break;
+-   case EGL_MAX_PBUFFER_PIXELS: *value = PS5_EGL_WIDTH * PS5_EGL_HEIGHT; break;
++   case EGL_MAX_PBUFFER_WIDTH: *value = PS5_PBUFFER_MAX_WIDTH; break;
++   case EGL_MAX_PBUFFER_HEIGHT: *value = PS5_PBUFFER_MAX_HEIGHT; break;
++   case EGL_MAX_PBUFFER_PIXELS: *value = PS5_PBUFFER_MAX_WIDTH * PS5_PBUFFER_MAX_HEIGHT; break;
+    case EGL_CONFIG_ID: *value = desc->id; break;
+    case EGL_CONFIG_CAVEAT: *value = desc->caveat; break;
+    case EGL_NATIVE_RENDERABLE: *value = EGL_FALSE; break;
+@@ -1621,11 +1624,11 @@ eglCreatePbufferSurface(EGLDisplay display, EGLConfig config,
+       return EGL_NO_SURFACE;
+    }
+    if (largest) {
+-      if (width > PS5_EGL_WIDTH)
+-         width = PS5_EGL_WIDTH;
+-      if (height > PS5_EGL_HEIGHT)
+-         height = PS5_EGL_HEIGHT;
+-   } else if (width > PS5_EGL_WIDTH || height > PS5_EGL_HEIGHT) {
++      if (width > PS5_PBUFFER_MAX_WIDTH)
++         width = PS5_PBUFFER_MAX_WIDTH;
++      if (height > PS5_PBUFFER_MAX_HEIGHT)
++         height = PS5_PBUFFER_MAX_HEIGHT;
++   } else if (width > PS5_PBUFFER_MAX_WIDTH || height > PS5_PBUFFER_MAX_HEIGHT) {
+       ps5_set_error(EGL_BAD_ALLOC);
+       return EGL_NO_SURFACE;
+    }
+-- 
+2.98.0
+

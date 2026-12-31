@@ -47,6 +47,7 @@ void guest_thread_leave(void) {
   core_run_thread_exit(t);
   threads_thread_ends(); /* pthread keys */
   files_thread_end();
+  egl_thread_ends();
   core_heap_thread_done();
   if (t->system_thread) pthread_setspecific(g_key, NULL);
   uint64_t base = t->host_base;

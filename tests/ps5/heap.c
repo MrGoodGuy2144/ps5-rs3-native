@@ -70,6 +70,8 @@ int main(void) {
   pthread_join(ft, NULL);
   CHECK(f && !strcmp(f, "first")); ps5_free(f);
   void* z = ps5_malloc(0);
+  void* foreign = malloc(100);
+  CHECK(core_heap_owns(z) && !core_heap_owns(foreign) && !core_heap_owns(NULL) && !core_heap_owns(&z)); free(foreign);
   CHECK(z); ps5_free(z); ps5_free(NULL);
   char* g = ps5_realloc(NULL, 10);
   strcpy(g, "123456789");

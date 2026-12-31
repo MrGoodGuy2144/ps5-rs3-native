@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ps5-rs3-native <noreply@invalid>
+Date: Thu, 31 Dec 2026 15:42:36 -0500
+Subject: [PATCH] Draw path: move and clear only what is used
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gallium/ps5/ps5_screen.c | 47 ++++++++++++++++++++++++++++++------
+ 1 file changed, 39 insertions(+), 8 deletions(-)
+
+diff --git a/src/gallium/ps5/ps5_screen.c b/src/gallium/ps5/ps5_screen.c
+index 555a8d9..6619822 100644
+--- a/src/gallium/ps5/ps5_screen.c
++++ b/src/gallium/ps5/ps5_screen.c
+@@ -10480,10 +10480,10 @@ ps5_draw_vbo_locked(struct pipe_context *base,
+                     !BITSET_TEST(context->fs->nir->info.system_values_read,
+                                  SYSTEM_VALUE_PRIMITIVE_ID),
+                  false, -1, NULL) ||
+-              !ps5_select_geometry_pipeline(
++              (context->gs && !ps5_select_geometry_pipeline(
+                  context,
+                  (uint32_t)((uintptr_t)descriptor_resource->data >> 32),
+-                 &vertex_layout, primitive_type)) {
++                 &vertex_layout, primitive_type))) {
+       context->last_draw_status = -19;
+       return;
+    }
+@@ -11951,6 +11951,12 @@ ps5_batch_copy_descriptors(struct pipe_context *base,
+          if (stage && !context->gs && !context->tcs && !context->tes &&
+              shader && shader->nir->info.num_ubos && !ps5_shader_uses_storage(shader))
+             begin = PS5_CONSTANT_DATA_OFFSET;
++         else if (stage && shader && ps5_tight_descriptors(context, shader)) {
++            /* Only textures: their slots are written below, nothing else is read. */
++            memset(copy->data, 0, util_last_bit(shader->nir->info.textures_used[0] & 0xffffu) *
++                                     PS5_TEXTURE_DESCRIPTOR_STRIDE);
++            begin = PS5_CONSTANT_DATA_OFFSET;
++         }
+          if (begin > live_bytes)
+             return false;
+          if (live_bytes > begin)
+@@ -12140,7 +12146,31 @@ ps5_deferred_slot_release(struct ps5_deferred_slot *slot)
+       pipe_resource_reference(&slot->storage[stage], NULL);
+    for (unsigned i = 0; i < slot->retained_count; ++i)
+       pipe_resource_reference(&slot->retained[i], NULL);
+-   memset(slot, 0, sizeof(*slot));
++   slot->retained_count = 0; /* the entries themselves are NULL again */
++   slot->occlusion_query = NULL;
++   slot->compute = false;
++}
++
++/* Moves only the used part: a slot has room for over a hundred resources. */
++static void
++ps5_deferred_slot_move(struct ps5_deferred_slot *to, struct ps5_deferred_slot *from)
++{
++   for (unsigned stage = 0; stage < 3; ++stage) {
++      to->storage[stage] = from->storage[stage];
++      from->storage[stage] = NULL;
++   }
++   for (unsigned i = 0; i < from->retained_count; ++i) {
++      to->retained[i] = from->retained[i];
++      from->retained[i] = NULL;
++   }
++   to->retained_count = from->retained_count;
++   to->occlusion_query = from->occlusion_query;
++   to->occlusion_buffer = from->occlusion_buffer;
++   to->compute = from->compute;
++   from->retained_count = 0;
++   from->occlusion_query = NULL;
++   from->occlusion_buffer = NULL;
++   from->compute = false;
+ }
+ 
+ void
+@@ -12250,12 +12280,13 @@ ps5_draw_batch_flush_locked(void)
+          _Exit(EXIT_FAILURE);
+       }
+       ps5_deferred.sequence = ++ps5_submitted_sequence;
+-      const size_t live_bytes = offsetof(struct ps5_deferred_batch, slots) +
+-         ps5_deferred.count * sizeof(ps5_deferred.slots[0]);
+-      memcpy(&ps5_inflight[(ps5_inflight_head + ps5_inflight_count) % PS5_INFLIGHT_BATCH_CAPACITY],
+-             &ps5_deferred, live_bytes);
++      struct ps5_deferred_batch *batch =
++         &ps5_inflight[(ps5_inflight_head + ps5_inflight_count) % PS5_INFLIGHT_BATCH_CAPACITY];
++      memcpy(batch, &ps5_deferred, offsetof(struct ps5_deferred_batch, slots));
++      for (unsigned slot = 0; slot < ps5_deferred.count; ++slot)
++         ps5_deferred_slot_move(&batch->slots[slot], &ps5_deferred.slots[slot]);
+       ++ps5_inflight_count;
+-      memset(&ps5_deferred, 0, live_bytes);
++      memset(&ps5_deferred, 0, offsetof(struct ps5_deferred_batch, slots));
+       ps5_draw_batch_retire_locked(false);
+       return;
+    }
+-- 
+2.98.0
+

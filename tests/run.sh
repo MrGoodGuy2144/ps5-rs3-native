@@ -58,6 +58,8 @@ console() {
 }
 # The SDL area, after the console programs are built (one of them is part of it).
 sdl() { bash "$root/tests/sdl/run.sh"; }
+# The EGL area, also with one of the console programs.
+egl() { bash "$root/tests/egl/run.sh"; }
 # The files area against glibc (tests/files). With SQLITE_DIR=<unpacked amalgamation> also under the real SQLite.
 files() {
   cd "$root"; nice -n 15 bash tests/files/build.sh || { echo "FAIL files (compile)"; return; }
@@ -67,7 +69,7 @@ files() {
 }
 fragments() { python3 -I "$root/scripts/check-fragments.py" && echo "ok   fragments (every import exactly once)" || echo "FAIL fragments"; }
 export -f one refuse ps5; export L O root
-{ fragments & files & { console; sdl; } & unit & openssl & slot & decoder & for t in \
+{ fragments & files & { console; sdl & egl & wait; } & unit & openssl & slot & decoder & for t in \
     "refuse unlisted_import 'without an implementation was called: getppid'" \
     "refuse tls_initialised 'TLS has .* initialised bytes'" \
     "refuse fs0_unknown 'is used by an unknown instruction'" \

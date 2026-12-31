@@ -11,6 +11,30 @@ static struct { void* base; size_t size; int64_t physical; } g_blocks[512];
 static int g_nblocks;
 static size_t g_total;
 
+/* Program and graphics driver share about 11.7 GB and grow as needed. So that neither can starve the other: the driver
+ * gets at most 6 GB, and the program leaves it 2 GB. */
+#define DRIVER_MOST ((size_t)6 << 30)
+#define DRIVER_KEPT ((size_t)2 << 30)
+static size_t g_driver;
+
+int core_direct_driver(int64_t bytes) {
+  pthread_mutex_lock(&g_lock);
+  size_t before = g_driver;
+  int bad = bytes > 0 && g_driver + (size_t)bytes > DRIVER_MOST;
+  if (!bad) g_driver += (size_t)bytes;
+  size_t now = g_driver, ours = g_total;
+  pthread_mutex_unlock(&g_lock);
+  if (now > before && now >> 29 != before >> 29) core_log("direct memory: graphics driver %zu MB, program and app %zu MB", now >> 20, ours >> 20);
+  return bad ? -1 : 0;
+}
+void core_direct_numbers(size_t* ours, size_t* driver, size_t* all) {
+  pthread_mutex_lock(&g_lock);
+  *ours = g_total;
+  *driver = g_driver;
+  pthread_mutex_unlock(&g_lock);
+  *all = (size_t)sceKernelGetDirectMemorySize();
+}
+
 void* core_direct_map(size_t bytes, size_t align, const char* what) {
   const size_t unit = (size_t)64 << 10, big = (size_t)2 << 20, size = (bytes + unit - 1) & ~(unit - 1);
   if (align < unit) align = unit;
@@ -19,6 +43,7 @@ void* core_direct_map(size_t bytes, size_t align, const char* what) {
   void* base = (void*)0x1000000000; /* a hint; the system takes the next free place */
   pthread_mutex_lock(&g_lock);
   int32_t e = g_nblocks == sizeof g_blocks / sizeof *g_blocks ? -1 : 0;
+  if (!e && g_total + size + (g_driver < DRIVER_KEPT ? DRIVER_KEPT - g_driver : 0) + g_driver > (size_t)sceKernelGetDirectMemorySize()) e = -2; /* the driver's part */
   if (!e) e = sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), size, align < big ? align : big, 12, &physical);
   if (!e) {
     e = sceKernelMapDirectMemory(&base, size, PROT_READ | PROT_WRITE, 0, physical, align);
