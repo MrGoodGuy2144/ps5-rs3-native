@@ -115,19 +115,97 @@ ssize_t own_readlink(const char* path, char* buf, size_t n) {
   return (ssize_t)len;
 }
 
+/* A signal can arrive on a thread of a PC library (e.g. a driver thread) that never
+ * ran program code, so handlers go through on_signal(). */
+static void* handlers[65];
+static void on_signal(int sig, siginfo_t* si, void* uc) {
+  guest_thread_enter();
+  ((void (*)(int, siginfo_t*, void*))handlers[sig])(sig, si, uc);
+}
 int own_sigaction(int sig, const struct sigaction* sa, struct sigaction* old) {
   if (g_keep_crash && sa && (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE || sig == SIGABRT)) {
     ldr_log("kept our handler for signal %d", sig);
     sa = NULL;
   }
-  return sigaction(sig, sa, old);
+  void* before = sig > 0 && sig < 65 ? handlers[sig] : NULL;
+  struct sigaction ours;
+  if (sa && sig > 0 && sig < 65 && sa->sa_handler != SIG_DFL && sa->sa_handler != SIG_IGN) {
+    ours = *sa;
+    handlers[sig] = (void*)sa->sa_sigaction;
+    ours.sa_sigaction = on_signal;
+    sa = &ours;
+  }
+  int r = sigaction(sig, sa, old);
+  if (!r && old && old->sa_sigaction == on_signal) old->sa_sigaction = (void (*)(int, siginfo_t*, void*))before;
+  return r;
 }
 
-/* ---- threads: not imported by name, the program gets it with dlsym ---- */
+/* ---- callbacks that PC libraries may run on their own threads ---- */
+typedef struct { int freq; uint16_t format; uint8_t channels, silence; uint16_t samples, padding; uint32_t size; void (*callback)(void*, uint8_t*, int); void* userdata; } audio_spec;
+static struct { void (*fn)(void*, uint8_t*, int); void* arg; } audio[16];
+static void on_audio(void* i, uint8_t* out, int n) {
+  guest_thread_enter();
+  audio[(uintptr_t)i].fn(audio[(uintptr_t)i].arg, out, n);
+}
+uint32_t own_SDL_OpenAudioDevice(const char* dev, int capture, const audio_spec* want, audio_spec* have, int changes) {
+  static uint32_t (*real)(const char*, int, const audio_spec*, audio_spec*, int);
+  static uintptr_t used;
+  if (!real) real = (uint32_t(*)(const char*, int, const audio_spec*, audio_spec*, int))host_symbol("SDL_OpenAudioDevice");
+  audio_spec w = *want;
+  if (w.callback) {
+    uintptr_t i = __atomic_fetch_add(&used, 1, __ATOMIC_RELAXED);
+    if (i >= 16) ldr_die("the program opened more than 16 audio devices");
+    audio[i].fn = w.callback;
+    audio[i].arg = w.userdata;
+    w.callback = on_audio;
+    w.userdata = (void*)i;
+  }
+  uint32_t id = real(dev, capture, &w, have, changes);
+  if (have) { have->callback = want->callback; have->userdata = want->userdata; }
+  return id;
+}
+
+typedef int (*event_fn)(void*, void*);
+static struct { event_fn fn; void* arg; } watch[16], filter;
+static int on_watch(void* i, void* ev) { guest_thread_enter(); return watch[(uintptr_t)i].fn(watch[(uintptr_t)i].arg, ev); }
+static int on_filter(void* i, void* ev) { (void)i; guest_thread_enter(); return filter.fn(filter.arg, ev); }
+void own_SDL_AddEventWatch(event_fn f, void* arg) {
+  static uintptr_t used;
+  uintptr_t i = __atomic_fetch_add(&used, 1, __ATOMIC_RELAXED);
+  if (i >= 16) ldr_die("the program added more than 16 event watchers");
+  watch[i].fn = f;
+  watch[i].arg = arg;
+  ((void (*)(event_fn, void*))host_symbol("SDL_AddEventWatch"))(on_watch, (void*)i);
+}
+void own_SDL_SetEventFilter(event_fn f, void* arg) {
+  filter.fn = f;
+  filter.arg = arg;
+  ((void (*)(event_fn, void*))host_symbol("SDL_SetEventFilter"))(f ? on_filter : NULL, NULL);
+}
+
+/* OpenGL debug messages may come from a driver thread. */
+typedef void (*debug_fn)(unsigned, unsigned, unsigned, unsigned, int, const char*, const void*);
+static debug_fn gl_debug;
+static void (*real_debug)(debug_fn, const void*);
+static void on_gl_debug(unsigned a, unsigned b, unsigned c, unsigned d, int n, const char* m, const void* u) { guest_thread_enter(); gl_debug(a, b, c, d, n, m, u); }
+static void set_gl_debug(debug_fn f, const void* u) { gl_debug = f; real_debug(f ? on_gl_debug : NULL, u); }
+void* own_eglGetProcAddress(const char* name) {
+  static void* (*real)(const char*);
+  if (!real) real = (void* (*)(const char*))host_symbol("eglGetProcAddress");
+  void* p = real(name);
+  if (p && (!strcmp(name, "glDebugMessageCallback") || !strcmp(name, "glDebugMessageCallbackARB") || !strcmp(name, "glDebugMessageCallbackKHR"))) {
+    real_debug = (void (*)(debug_fn, const void*))p;
+    return (void*)set_gl_debug;
+  }
+  return p;
+}
+
+/* ---- threads ---- */
 struct start { void* (*fn)(void*); void* arg; };
 static void* thread_start(void* p) {
   struct start s = *(struct start*)p;
   free(p);
+  guest_thread_enter();
   trace_thread_begin((void*)s.fn, s.arg);
   return s.fn(s.arg);
 }

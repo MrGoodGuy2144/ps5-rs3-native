@@ -1,19 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* The program reaches its thread variables at fixed distances below the thread
  * pointer (%fs-0xfca0 .. %fs). This block is the loader's ONLY thread-local
- * object, so the linker puts it exactly there in every thread and %fs never has
- * to be switched. No other loader file may use _Thread_local. */
+ * object, so on Linux the linker puts it exactly there in every thread and %fs
+ * never has to be switched. No other loader file may use _Thread_local.
+ *
+ *   low                                                        high
+ *   | GUEST_TLS_EXTRA (S) | 16 bytes: thread pointer slot | program's 0xfca0 | %fs base
+ *
+ * On the PS5 static TLS is not next to the %fs base. There S is not 0, and
+ * guest_thread_enter() must move the %fs base once per thread to a place inside
+ * this block before it fills the slot. */
 #include "loader.h"
 
-_Thread_local unsigned char g_guest_tls[GUEST_TLS_SIZE] __attribute__((aligned(16), used));
+#define BLOCK (GUEST_TLS_SIZE + 16u + GUEST_TLS_EXTRA)
+_Static_assert(GUEST_TLS_EXTRA % 16 == 0, "the block must end at the thread pointer");
+_Thread_local unsigned char g_guest_tls[BLOCK] __attribute__((aligned(16), used));
+
+/* Every thread calls this before it runs any code of the program; calling it
+ * again is harmless. The one place for per-thread set-up. */
+void guest_thread_enter(void) {
+  uintptr_t tp;
+  __asm__("mov %%fs:0, %0" : "=r"(tp));
+  *(uintptr_t*)(tp + GUEST_TP_SLOT) = tp;
+}
 
 void tls_check(void) {
   uintptr_t tp;
   __asm__("mov %%fs:0, %0" : "=r"(tp));
-  if ((uintptr_t)g_guest_tls != tp - GUEST_TLS_SIZE)
+  if ((uintptr_t)g_guest_tls != tp - BLOCK)
     ldr_die("TLS block is at %p, but the program needs it at %#lx (thread pointer - %#x). "
             "Something else in the loader uses thread-local storage.",
-            (void*)g_guest_tls, (unsigned long)(tp - GUEST_TLS_SIZE), GUEST_TLS_SIZE);
+            (void*)g_guest_tls, (unsigned long)(tp - BLOCK), BLOCK);
 }
 
 void tls_check_image(const image* im) {

@@ -11,6 +11,10 @@
 
 #define LDR_PAGE 16384u         /* PS5 page size; also used on the PC so that it is tested */
 #define GUEST_TLS_SIZE 0xfca0u  /* PT_TLS memsz of rs2client */
+#define GUEST_TP_SLOT (-0xfca8) /* %fs offset of our copy of the thread pointer, see fsredirect.c */
+#ifndef GUEST_TLS_EXTRA
+#define GUEST_TLS_EXTRA 0u      /* S: extra room at the low end, for the PS5 */
+#endif
 
 /* ---- pageprot.c: one protection per page from byte-granular segments ---- */
 enum { PP_R = 1, PP_W = 2, PP_X = 4 };
@@ -89,11 +93,14 @@ void* trace_wrap(const char* name, void* real); /* trace_args.c: argument logger
 /* ---- own.c ---- */
 extern char** g_envp;
 extern const char* g_guest_path;
-int own_pthread_create(pthread_t* t, const pthread_attr_t* a, void* (*fn)(void*), void* arg);
 
 /* ---- tls.c ---- */
 void tls_check(void);
 void tls_check_image(const image* im);
+void guest_thread_enter(void);   /* before any program code on a thread */
+
+/* ---- fsredirect.c ---- */
+void image_redirect_fs(image* im);
 
 void ldr_log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 _Noreturn void ldr_die(const char* fmt, ...) __attribute__((format(printf, 1, 2)));

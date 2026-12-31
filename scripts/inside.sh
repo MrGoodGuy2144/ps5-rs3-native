@@ -7,6 +7,7 @@ if [[ -z ${INNER:-} ]]; then
 fi
 rm -f $o/*.png $o/windows $o/mem; cut -d' ' -f2,3 /proc/mounts >$o/mounts
 unset WAYLAND_DISPLAY; export SDL_VIDEO_X11_WMCLASS=rs2client
+[[ ${SINK:-} ]] && { python3 -I /box/scripts/sink.py $o/sink.log 443 43594 80 & }
 mapfile -t a </box/args; u=/box/usr; c=($u/bin/rs2client)
 [[ $MODE == loader ]] && c=(/box/build/rs3-loader --lib $u/lib/libcrypto.so.1.1 --lib $u/lib/libssl.so.1.1 --sdl $u/lib/libSDL2-2.0.so.0 $LOPTS $u/bin/rs2client)
 LD_LIBRARY_PATH=$([[ $MODE == loader ]] && echo $u/lib) "${c[@]}" "${a[@]}" >$o/client.log 2>&1 & p=$!

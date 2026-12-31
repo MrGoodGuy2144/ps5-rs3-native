@@ -3,7 +3,7 @@
 """Writes src/loader/imports.def from the import lists of the program and its
 bundled OpenSSL. usage: gen-imports.py APPDIR/usr > src/loader/imports.def"""
 import subprocess, sys
-OWN = set("__libc_start_main dlopen dlsym dlclose dlerror dladdr dl_iterate_phdr readlink sigaction".split())
+OWN = set("__libc_start_main dlopen dlsym dlclose dlerror dladdr dl_iterate_phdr readlink sigaction SDL_OpenAudioDevice SDL_AddEventWatch SDL_SetEventFilter eglGetProcAddress".split())
 REFUSE = set("fork vfork execv execve execvp popen pclose system".split())
 OPTIONAL = {"__gmon_start__", "_ITM_deregisterTMCloneTable", "_ITM_registerTMCloneTable"}
 root = sys.argv[1]
@@ -40,7 +40,7 @@ print("""// SPDX-License-Identifier: GPL-3.0-or-later
  *   OPTIONAL  weak, stays NULL
  * Imports that libcrypto/libssl satisfy are bound to those images and are not
  * listed. A name missing here stops the program at its first call. */""")
-print("\n/* ---- not used by rs2client: needed by programs built with a newer GCC ---- */\nOWN(libc, _dl_find_object)")
+print("\n/* ---- not imported by rs2client by name: it gets pthread_create with dlsym;\n * _dl_find_object is for programs built with a newer GCC ---- */\nOWN(libc, pthread_create)\nOWN(libc, _dl_find_object)")
 for l in ["libc", "libm", "libz", "sdl", "egl", "gl", "ldso"]:
     print(f"\n/* ---- {l} ---- */")
     for n in sorted((n for n in users if lib(n) == l), key=lambda n: (n.strip("_").lower(), n)):

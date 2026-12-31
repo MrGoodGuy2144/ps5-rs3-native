@@ -134,4 +134,9 @@ void* import_by_name(const char* name) {
   return e->own ? e->own : host_find(e->lib, name, NULL);
 }
 
-void* host_symbol(const char* name) { return dlsym(lib(libc), name); }
+void* host_symbol(const char* name) {
+  const entry* e = find(name);
+  void* p = dlsym(lib(e ? e->lib : libc), name);
+  if (!p) ldr_die("%s not found on this system", name);
+  return p;
+}

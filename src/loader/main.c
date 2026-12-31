@@ -114,9 +114,11 @@ int main(int argc, char** argv, char** envp) {
   if (trace) trace_init(trace);
   imports_open_libs(sdl);
   for (int k = 0; k < g_nimages; ++k) image_relocate(&g_images[k]);
+  for (int k = 0; k < g_nimages; ++k) image_redirect_fs(&g_images[k]);
   for (int k = 0; k < g_nimages; ++k) image_protect(&g_images[k]);
   if (argv0) argv[i] = (char*)argv0;
   void* sp = build_stack(&g_images[0], argc - i, argv + i, envp);
+  guest_thread_enter();
   ldr_log("starting %s", full);
   enter_program(g_images[0].entry, sp);
 }

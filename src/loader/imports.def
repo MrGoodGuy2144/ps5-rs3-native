@@ -10,7 +10,9 @@
  * Imports that libcrypto/libssl satisfy are bound to those images and are not
  * listed. A name missing here stops the program at its first call. */
 
-/* ---- not used by rs2client: needed by programs built with a newer GCC ---- */
+/* ---- not imported by rs2client by name: it gets pthread_create with dlsym;
+ * _dl_find_object is for programs built with a newer GCC ---- */
+OWN(libc, pthread_create)
 OWN(libc, _dl_find_object)
 
 /* ---- libc ---- */
@@ -382,7 +384,7 @@ PASS(libz, uncompress)                      // rs2client
 PASS(libz, zlibVersion)                     // rs2client
 
 /* ---- sdl ---- */
-PASS(sdl, SDL_AddEventWatch)                // rs2client
+OWN(sdl, SDL_AddEventWatch)                 // rs2client
 PASS(sdl, SDL_CloseAudioDevice)             // rs2client
 PASS(sdl, SDL_CreateColorCursor)            // rs2client
 PASS(sdl, SDL_CreateRGBSurfaceFrom)         // rs2client
@@ -412,7 +414,7 @@ PASS(sdl, SDL_InitSubSystem)                // rs2client
 PASS(sdl, SDL_JoystickEventState)           // rs2client
 PASS(sdl, SDL_JoystickOpen)                 // rs2client
 PASS(sdl, SDL_NumJoysticks)                 // rs2client
-PASS(sdl, SDL_OpenAudioDevice)              // rs2client
+OWN(sdl, SDL_OpenAudioDevice)               // rs2client
 PASS(sdl, SDL_PauseAudioDevice)             // rs2client
 PASS(sdl, SDL_PollEvent)                    // rs2client
 PASS(sdl, SDL_Quit)                         // rs2client
@@ -420,7 +422,7 @@ PASS(sdl, SDL_QuitSubSystem)                // rs2client
 PASS(sdl, SDL_RaiseWindow)                  // rs2client
 PASS(sdl, SDL_SetClipboardText)             // rs2client
 PASS(sdl, SDL_SetCursor)                    // rs2client
-PASS(sdl, SDL_SetEventFilter)               // rs2client
+OWN(sdl, SDL_SetEventFilter)                // rs2client
 PASS(sdl, SDL_SetWindowFullscreen)          // rs2client
 PASS(sdl, SDL_SetWindowIcon)                // rs2client
 PASS(sdl, SDL_SetWindowMinimumSize)         // rs2client
@@ -439,7 +441,7 @@ PASS(egl, eglDestroySurface)                // rs2client
 PASS(egl, eglGetConfigs)                    // rs2client
 PASS(egl, eglGetDisplay)                    // rs2client
 PASS(egl, eglGetError)                      // rs2client
-PASS(egl, eglGetProcAddress)                // rs2client
+OWN(egl, eglGetProcAddress)                 // rs2client
 PASS(egl, eglInitialize)                    // rs2client
 PASS(egl, eglMakeCurrent)                   // rs2client
 PASS(egl, eglQueryString)                   // rs2client

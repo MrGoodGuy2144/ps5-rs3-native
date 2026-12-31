@@ -34,10 +34,18 @@ openssl() {
   timeout 20 "$L" --allow-unlisted --trace "$d" --lib "$lib/libcrypto.so.1.1" --lib "$lib/libssl.so.1.1" "$d/prog" >"$d/ldr.out" 2>"$d/ldr.err"; a=$?
   if [[ $r == 0 && $a == 0 ]] && cmp -s "$d/ref.out" "$d/ldr.out"; then echo "ok   openssl (bundled 1.1, TLS handshake)"; else echo "FAIL openssl (normal $r, loader $a; see $d)"; fi
 }
+# The redirected thread pointer, and the instruction decoder against objdump.
+slot() { d=$O/tp_slot; mkdir -p "$d"; gcc -O1 -fPIC -pie -w -Wl,-z,now -o "$d/prog" tp_slot.c -lpthread && timeout 20 "$L" --allow-unlisted "$d/prog" >"$d/out" 2>&1 && echo "ok   tp_slot" || echo "FAIL tp_slot (see $d/out)"; }
+decoder() {
+  d=$O/x86len; mkdir -p "$d"; gcc -O2 -Wall -I"$root/src/loader" -o "$d/check" x86len_check.c "$root/src/loader/x86len.c" || { echo "FAIL x86len (compile)"; return; }
+  for f in "$root/.local/app/squashfs-root/usr/lib/libssl.so.1.1" "$L" $DECODER_EXTRA; do [[ -f $f ]] && { objdump -d --insn-width=16 -j .text "$f" | "$d/check" || { echo "FAIL x86len ($f)"; return; }; }; done >"$d/out"
+  grep -q '^FAIL' "$d/out" && echo "FAIL x86len (see $d/out)" || echo "ok   x86len (against objdump)"
+}
 export -f one refuse; export L O root
-{ unit & openssl & for t in \
+{ unit & openssl & slot & decoder & for t in \
     "refuse unlisted_import 'without an implementation was called: getppid'" \
     "refuse tls_initialised 'TLS has .* initialised bytes'" \
+    "refuse fs0_unknown 'is used by an unknown instruction'" \
     "refuse tls_too_big 'does not fit the loader'"; do bash -c "$t" & done
   printf '%s\n' progs/* | nice -n 15 xargs -P4 -I{} bash -c 'one {}'; wait; } | sort | tee "$O/result.txt"
 ! grep -q '^FAIL' "$O/result.txt"
