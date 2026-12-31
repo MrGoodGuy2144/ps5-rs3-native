@@ -56,9 +56,11 @@ console() {
   timeout 30 "$L" --allow-unlisted "$d/core_missing" 2>/dev/null; b=$?
   [[ $r$a == 00 && $b == 126 ]] && echo "ok   console programs (core_self, core_missing)" || echo "FAIL console programs (line $r, loader $a, missing $b)"
 }
+# The SDL area, after the console programs are built (one of them is part of it).
+sdl() { bash "$root/tests/sdl/run.sh"; }
 fragments() { python3 -I "$root/scripts/check-fragments.py" && echo "ok   fragments (every import exactly once)" || echo "FAIL fragments"; }
 export -f one refuse ps5; export L O root
-{ fragments & console & unit & openssl & slot & decoder & for t in \
+{ fragments & { console; sdl; } & unit & openssl & slot & decoder & for t in \
     "refuse unlisted_import 'without an implementation was called: getppid'" \
     "refuse tls_initialised 'TLS has .* initialised bytes'" \
     "refuse fs0_unknown 'is used by an unknown instruction'" \

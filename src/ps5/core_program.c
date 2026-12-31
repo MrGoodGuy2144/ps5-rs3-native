@@ -43,7 +43,7 @@ static void* run(void* unused) {
   for (int i = 0; i < g_nimages; ++i) image_relocate(&g_images[i]);
   for (int i = 0; i < g_nimages; ++i) image_protect(&g_images[i]);
   const image* im = &g_images[0];
-  arc4random_buf(random_bytes, sizeof random_bytes);
+  core_random(random_bytes, sizeof random_bytes);
   const uint64_t aux[][2] = {
       {L_AT_PHDR, (uint64_t)im->phdr}, {L_AT_PHENT, sizeof(Elf64_Phdr)}, {L_AT_PHNUM, (uint64_t)im->phnum}, {L_AT_PAGESZ, LDR_PAGE},
       {L_AT_BASE, 0}, {L_AT_FLAGS, 0}, {L_AT_ENTRY, (uint64_t)im->entry}, {L_AT_UID, 1000}, {L_AT_EUID, 1000}, {L_AT_GID, 1000}, {L_AT_EGID, 1000},
