@@ -6,6 +6,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/mman.h>
 #include <sys/random.h>
 #include <sys/syscall.h>
 #include <time.h>
@@ -19,6 +20,7 @@ void guest_thread_leave(void) {}
 void core_run_thread_exit(struct guest_thread* t) { (void)t; }
 int linux_errno(int n) { return n; }
 int host_errno(int n) { return n; }
+void core_heap_thread_done(void) {}
 int core_owns_signal(int n) { return n == SIGSEGV || n == SIGBUS || n == SIGILL || n == SIGFPE; }
 void* ps5_malloc(size_t n) { return malloc(n); }
 void* ps5_calloc(size_t n, size_t s) { return calloc(n, s); }
@@ -37,6 +39,8 @@ void host_wake(uint32_t* w, int n) { syscall(SYS_futex, w, FUTEX_WAKE_PRIVATE, n
 int64_t host_clock(int c) { struct timespec t; return clock_gettime(c, &t) ? -1 : t.tv_sec * 1000000000ll + t.tv_nsec; }
 uint64_t host_tsc(void) { __builtin_ia32_lfence(); return __builtin_ia32_rdtsc(); }
 uint64_t host_tsc_frequency(void) { return 0; } /* measured then */
+void* host_stack_map(uint64_t n) { void* p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); return p == MAP_FAILED ? NULL : p; }
+int host_stack_guard(void* p, uint64_t n) { return mprotect(p, n, PROT_NONE); }
 int host_getpid(void) { return getpid(); }
 void host_yield(void) { sched_yield(); }
 int64_t host_zone_offset(int64_t utc, int* summer) {

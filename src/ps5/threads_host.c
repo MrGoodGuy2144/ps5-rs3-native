@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/umtx.h>
+#include "core_internal.h"
 #include "threads.h"
 
 uint64_t sceKernelGetTscFrequency(void);
@@ -54,3 +55,19 @@ int64_t host_zone_offset(int64_t utc, int* summer) {
   *summer = dst != 0;
   return local - utc;
 }
+
+/* Several stacks from one piece of direct memory: the core has a table of 512 pieces. */
+void* host_stack_map(uint64_t bytes) {
+  static uint32_t lock;
+  static char* next;
+  static uint64_t left;
+  const uint64_t piece = 16ull << 20;
+  if (bytes >= piece / 2) return core_direct_map(bytes, 0, "a thread stack");
+  low_lock(&lock);
+  if (left < bytes) { next = core_direct_map(piece, 0, "thread stacks"); left = next ? piece : 0; }
+  void* p = left ? next : NULL;
+  if (p) { next += bytes; left -= bytes; }
+  low_unlock(&lock);
+  return p;
+}
+int host_stack_guard(void* page, uint64_t bytes) { return core_protect(page, bytes, 0); }

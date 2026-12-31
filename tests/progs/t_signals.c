@@ -33,7 +33,7 @@ int main(void) {
   static const int crash[] = {SIGILL, SIGABRT, SIGBUS, SIGFPE, SIGSEGV, SIGSYS}; /* the client's list */
   for (int i = 0; i < 6; ++i) { set(crash[i], plain, SA_ONSTACK | SA_NODEFER); last = 0; if (raise(crash[i]) || last != crash[i]) good = 0; }
   CHECK("the client's crash handlers can be set and called", good);
-  CHECK("sigaction tells the old handler", !sigaction(SIGSEGV, NULL, &old) && old.sa_handler == plain && (unsigned)old.sa_flags == (SA_ONSTACK | SA_NODEFER));
+  CHECK("sigaction tells the old handler", !sigaction(SIGSEGV, NULL, &old) && old.sa_handler == plain && (old.sa_flags & ~0x4000000) == (SA_ONSTACK | SA_NODEFER));
   for (int i = 0; i < 6; ++i) signal(crash[i], SIG_DFL);
   CHECK("bad numbers", sigaction(0, NULL, &old) == -1 && errno == EINVAL && sigaction(SIGKILL, &old, NULL) == -1 && errno == EINVAL && raise(99) == -1 && errno == EINVAL);
 

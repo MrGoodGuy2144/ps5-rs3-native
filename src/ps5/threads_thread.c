@@ -8,13 +8,13 @@
 #endif
 #include <stdarg.h>
 #include <string.h>
-#include "core.h"
+#include "core_internal.h"
 #include "threads.h"
 
-void core_run_thread_exit(struct guest_thread* t); /* C++ thread_local destructors */
 int ps5_getentropy(void* buffer, size_t n);
 
 /* ---- list of threads ---- */
+#define CRASH_STACK 0x10000u
 enum { JOINABLE, DETACHED, ENDED };
 static uint32_t g_list_lock;
 static struct thr* g_list;
@@ -52,17 +52,17 @@ void threads_program_starts(void) {
   struct thr* t = guest_self()->threads_private[0];
   if (!t) t = thr_self();
   t->tid = host_getpid();
+  signals_reset();
+  void* s = ps5_malloc(CRASH_STACK);
+  if (s) signals_thread_starts(s, CRASH_STACK);
 }
 int thr_signal(int tid, int sig) {
   if (tid == thr_self()->tid) return signal_self(sig);
-  int host = -1, r = LINUX_ESRCH;
-#define X(name, linux_nr, console) if (sig == linux_nr) host = console;
-  LINUX_SIGNAL_LIST(X)
-#undef X
-  if (!sig) host = 0;
+  int host = sig ? signal_number(sig) : 0, r = LINUX_ESRCH;
+  if (sig && host <= 0) return LINUX_EINVAL;
   low_lock(&g_list_lock); /* a thread in the list cannot end meanwhile */
   for (struct thr* t = g_list; t; t = t->next)
-    if (t->tid == tid && t->host) r = host < 0 ? LINUX_EINVAL : linux_errno(pthread_kill((pthread_t)t->host, host));
+    if (t->tid == tid && t->host) r = linux_errno(pthread_kill((pthread_t)t->host, host));
   low_unlock(&g_list_lock);
   return r;
 }
@@ -115,7 +115,63 @@ static void run_key_destructors(struct thr* t) {
   }
 }
 
+/* ---- stacks. The console's own ones would come from the 448 MB of flexible memory, so ours
+ * are direct memory: | signal stack for crash reports | guard page | stack |. They are
+ * never given back but used again, once pthread_join says that the thread is really gone. ---- */
+#define PAGE 0x4000u
+#define DEFAULT_STACK (8u << 20)
+#define OUR_SHARE 0x10000u /* room for the console's own functions on top of what the program asked for */
+#define FREE_STACKS 64
+static uint32_t g_stack_lock;
+static struct { void* at; uint64_t size; } g_stacks[FREE_STACKS];
+static struct thr* g_ended; /* detached threads that nobody will join: we do it */
+
+static void stack_get(struct thr* t, uint64_t want) {
+  uint64_t size = (want + OUR_SHARE + CRASH_STACK + PAGE + 0xffff) & ~0xffffull;
+  int best = -1;
+  low_lock(&g_stack_lock);
+  for (int i = 0; i < FREE_STACKS; ++i)
+    if (g_stacks[i].at && g_stacks[i].size >= size && g_stacks[i].size <= size * 2 && (best < 0 || g_stacks[i].size < g_stacks[best].size)) best = i;
+  if (best >= 0) { t->stack = g_stacks[best].at; t->stack_size = g_stacks[best].size; g_stacks[best].at = NULL; }
+  low_unlock(&g_stack_lock);
+  if (t->stack || !(t->stack = host_stack_map(size))) return;
+  t->stack_size = size;
+  if (host_stack_guard((char*)t->stack + CRASH_STACK, PAGE)) CORE_LOG_ONCE("no guard page below thread stacks");
+}
+static void stack_put(struct thr* t) {
+  if (!t->stack) return;
+  low_lock(&g_stack_lock);
+  int i = 0;
+  while (i < FREE_STACKS && g_stacks[i].at) ++i;
+  if (i < FREE_STACKS) { g_stacks[i].at = t->stack; g_stacks[i].size = t->stack_size; }
+  low_unlock(&g_stack_lock);
+  if (i == FREE_STACKS) CORE_LOG_ONCE("more than %d unused thread stacks; one is lost", FREE_STACKS);
+}
+/* Waits until the system is done with an ending thread, then frees everything of it. */
+static int thr_release(struct thr* t) {
+  int r = pthread_join((pthread_t)__atomic_load_n(&t->host, __ATOMIC_ACQUIRE), NULL);
+  if (r) { CORE_LOG_ONCE("pthread_join failed (error %d); the stack stays taken", r); return linux_errno(r); }
+  stack_put(t);
+  ps5_free(t);
+  return 0;
+}
+static void ended_add(struct thr* t) {
+  low_lock(&g_stack_lock);
+  t->next = g_ended;
+  g_ended = t;
+  low_unlock(&g_stack_lock);
+}
+static void ended_clear(void) {
+  if (!__atomic_load_n(&g_ended, __ATOMIC_RELAXED)) return;
+  low_lock(&g_stack_lock);
+  struct thr* t = g_ended;
+  g_ended = NULL;
+  low_unlock(&g_stack_lock);
+  while (t) { struct thr* next = t->next; thr_release(t); t = next; }
+}
+
 /* ---- start and end ---- */
+/* The console's thread is always joinable; `state` is what the program knows. */
 void threads_thread_ends(void) {
   if (!guest_thread_entered()) return;
   struct thr* t = guest_self()->threads_private[0];
@@ -123,8 +179,8 @@ void threads_thread_ends(void) {
   run_key_destructors(t);
   list_remove(t);
   guest_self()->threads_private[0] = NULL;
-  /* A joinable thread's record belongs to pthread_join or pthread_detach from here on. */
-  if (__atomic_exchange_n(&t->state, ENDED, __ATOMIC_ACQ_REL) == DETACHED) ps5_free(t);
+  if (__atomic_exchange_n(&t->state, ENDED, __ATOMIC_ACQ_REL) != DETACHED) return; /* pthread_join or _detach has t now */
+  if (t->start) ended_add(t); else ps5_free(t);
 }
 static void thread_done(void) {
   core_run_thread_exit(guest_self()); /* first C++ thread_local objects, then keys, as in glibc */
@@ -134,72 +190,78 @@ static void thread_done(void) {
 static void* thread_main(void* arg) {
   struct thr* t = arg;
   if (guest_thread_enter_slow(0)) core_die("no memory for a new thread");
-  __atomic_store_n(&t->host, (void*)pthread_self(), __ATOMIC_RELAXED);
+  __atomic_store_n(&t->host, (void*)pthread_self(), __ATOMIC_RELEASE);
   guest_self()->threads_private[0] = t;
+  if (t->stack) signals_thread_starts(t->stack, CRASH_STACK);
   t->result = t->start(t->arg);
   thread_done();
   return NULL;
 }
 
-#define PAGE 0x4000u
-#define DEFAULT_STACK (8u << 20) /* what the program is told */
-#define REAL_DEFAULT (2u << 20)  /* what it gets: stacks take real memory here, 448 MB for everything */
-#define OUR_SHARE 0x10000u       /* room for the console's own functions below the program's */
-
 int ps5_pthread_attr_init(struct linux_attr* a) { memset(a, 0, sizeof *a); a->stacksize = DEFAULT_STACK; a->guardsize = 4096; return 0; }
 int ps5_pthread_attr_destroy(struct linux_attr* a) { (void)a; return 0; }
 int ps5_pthread_attr_getstacksize(const struct linux_attr* a, uint64_t* n) { *n = a->stacksize; return 0; }
-int ps5_pthread_attr_setstacksize(struct linux_attr* a, uint64_t n) {
-  if (n < 16384) return LINUX_EINVAL;
-  a->stacksize = n;
-  a->stack_set = 1;
-  return 0;
-}
+int ps5_pthread_attr_setstacksize(struct linux_attr* a, uint64_t n) { if (n < 16384) return LINUX_EINVAL; a->stacksize = n; return 0; }
 int ps5_pthread_attr_setdetachstate(struct linux_attr* a, int d) { if (d != 0 && d != 1) return LINUX_EINVAL; a->detached = d; return 0; }
 int ps5_pthread_attr_getdetachstate(const struct linux_attr* a, int* d) { *d = a->detached; return 0; }
 
-int ps5_pthread_create(struct thr** out, const struct linux_attr* a, void* (*start)(void*), void* arg) {
-  size_t stack = ((a && a->stack_set ? a->stacksize : REAL_DEFAULT) + OUR_SHARE + PAGE - 1) & ~(size_t)(PAGE - 1);
-  struct thr* t = ps5_calloc(1, sizeof *t);
+static int start_thread(struct thr* t, uint64_t stack) {
   pthread_attr_t h;
   pthread_t host;
-  if (!t || pthread_attr_init(&h)) { ps5_free(t); return LINUX_EAGAIN; }
-  int detached = a && a->detached;
+  int r = pthread_attr_init(&h);
+  if (r) return r;
+  char* low = (char*)t->stack + CRASH_STACK + PAGE;
+  if (t->stack) r = pthread_attr_setstack(&h, low, t->stack_size - CRASH_STACK - PAGE);
+  else r = pthread_attr_setstacksize(&h, (stack + OUR_SHARE + PAGE - 1) & ~(uint64_t)(PAGE - 1));
+  if (!r) r = pthread_create(&host, &h, thread_main, t);
+  pthread_attr_destroy(&h);
+  return r;
+}
+int ps5_pthread_create(struct thr** out, const struct linux_attr* a, void* (*start)(void*), void* arg) {
+  uint64_t stack = a ? a->stacksize : DEFAULT_STACK;
+  ended_clear();
+  struct thr* t = ps5_calloc(1, sizeof *t);
+  if (!t) return LINUX_EAGAIN;
   t->start = start;
   t->arg = arg;
-  t->state = detached ? DETACHED : JOINABLE;
-  int r = pthread_attr_setstacksize(&h, stack);
-  if (!r && detached) r = pthread_attr_setdetachstate(&h, PTHREAD_CREATE_DETACHED);
-  if (!r) {
-    list_add(t, 0);
-    *out = t; /* a detached thread may free its record before we return */
-    r = pthread_create(&host, &h, thread_main, t);
-    if (r) list_remove(t);
-    else if (!detached) __atomic_store_n(&t->host, (void*)host, __ATOMIC_RELAXED); /* the thread stores the same */
+  t->state = a && a->detached ? DETACHED : JOINABLE;
+  stack_get(t, stack);
+  list_add(t, 0);
+  *out = t; /* before the start: a detached thread's record may be gone when we return */
+  int r = start_thread(t, stack);
+  if (r && t->stack) {
+    core_log("thread on our own stack refused (error %d), trying the system's", r);
+    stack_put(t);
+    t->stack = NULL;
+    r = start_thread(t, stack);
   }
-  pthread_attr_destroy(&h);
   if (!r) return 0;
-  core_log("pthread_create failed (error %d, stack %zu KB)", r, stack >> 10);
+  core_log("pthread_create failed (error %d, stack %llu KB)", r, (unsigned long long)stack >> 10);
+  list_remove(t);
+  stack_put(t);
   ps5_free(t);
-  return linux_errno(r) == LINUX_EINVAL ? LINUX_EINVAL : LINUX_EAGAIN;
+  return LINUX_EAGAIN;
 }
+/* The thread itself stores its handle first thing; whoever needs it earlier waits a moment. */
+static void wait_started(struct thr* t) { while (!__atomic_load_n(&t->host, __ATOMIC_ACQUIRE)) host_yield(); }
+
 int ps5_pthread_join(struct thr* t, void** result) {
   if (t == thr_self()) return LINUX_EDEADLK;
   if (__atomic_load_n(&t->state, __ATOMIC_ACQUIRE) == DETACHED) return LINUX_EINVAL;
-  int r = pthread_join((pthread_t)__atomic_load_n(&t->host, __ATOMIC_RELAXED), NULL);
+  wait_started(t);
+  int r = pthread_join((pthread_t)t->host, NULL);
   if (r) return linux_errno(r);
   if (result) *result = t->result;
+  stack_put(t);
   ps5_free(t);
   return 0;
 }
 int ps5_pthread_detach(struct thr* t) {
   int s = JOINABLE;
-  pthread_t host = (pthread_t)t->host; /* t may be gone right after the change */
-  if (!__atomic_compare_exchange_n(&t->state, &s, DETACHED, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-    if (s == DETACHED) return LINUX_EINVAL;
-    ps5_free(t); /* it has ended already */
-  }
-  return linux_errno(pthread_detach(host));
+  if (__atomic_compare_exchange_n(&t->state, &s, DETACHED, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return 0;
+  if (s == DETACHED) return LINUX_EINVAL;
+  ended_add(t); /* it has ended already */
+  return 0;
 }
 struct thr* ps5_pthread_self(void) { return thr_self(); }
 int ps5_pthread_equal(struct thr* a, struct thr* b) { return a == b; }
@@ -229,6 +291,7 @@ _Noreturn void ps5_pthread_exit(void* result) {
 int scePthreadSetprio(pthread_t thread, int priority); /* 256 (first) .. 767, apps start with 700 */
 #endif
 int ps5_pthread_setschedparam(struct thr* t, int policy, const struct linux_sched_param* p) {
+  wait_started(t);
   int n = p->sched_priority;
   if (policy == LINUX_SCHED_OTHER ? n != 0 : (policy != LINUX_SCHED_FIFO && policy != LINUX_SCHED_RR) || n < 1 || n > 99) return LINUX_EINVAL;
 #ifndef __linux__
@@ -244,6 +307,7 @@ int ps5_pthread_getschedparam(struct thr* t, int* policy, struct linux_sched_par
 int ps5_pthread_setname_np(struct thr* t, const char* name) {
   if (strlen(name) > 15) return LINUX_ERANGE;
   strcpy(t->name, name);
+  wait_started(t);
 #ifndef __linux__
   pthread_set_name_np((pthread_t)t->host, name);
 #endif

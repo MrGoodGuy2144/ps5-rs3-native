@@ -12,6 +12,9 @@ void host_wake(uint32_t* word, int count);
 int64_t host_clock(int linux_clock); /* nanoseconds by system call, -1 = no such clock */
 uint64_t host_tsc(void);
 uint64_t host_tsc_frequency(void);   /* 0 = unknown */
+/* Memory for thread stacks, best in big pieces; NULL without memory. */
+void* host_stack_map(uint64_t bytes);
+int host_stack_guard(void* page, uint64_t bytes); /* no access from now on */
 int host_getpid(void);
 void host_yield(void);
 
@@ -25,6 +28,11 @@ struct thr {
   void *arg, *result;
   int policy, priority;              /* as the program set them */
   char name[16];
+  void* stack;                       /* our block for it, NULL = made by the system */
+  uint64_t stack_size;
+  struct linux_stack signal_stack;   /* what the program set with sigaltstack */
+  void* crash_stack;                 /* ours, in use while the program has none */
+  uint64_t crash_stack_size;
   struct { uint32_t use; void* value; } keys[LINUX_KEYS_MAX];
 };
 struct thr* thr_self_slow(void);
@@ -39,6 +47,9 @@ void threads_thread_ends(void);
 void threads_program_starts(void);
 int thr_signal(int tid, int linux_signal); /* 0 or a Linux error */
 int signal_self(int linux_signal);         /* the same for the calling thread */
+int signal_number(int linux_signal);       /* the console's; 0 = it has none, -1 = unknown */
+void signals_reset(void);                  /* no handlers, for a new program */
+void signals_thread_starts(void* stack, uint64_t size); /* our own signal stack for crash reports */
 
 /* ---- time (threads_time.c) ---- */
 int64_t clock_ns(int linux_clock);   /* fast; -1 = no such clock */

@@ -13,14 +13,28 @@
 static struct linux_sigaction g_actions[LINUX_NSIG];
 static uint32_t g_lock;
 
+int signal_number(int n) {
+#ifdef __linux__ /* tests on the PC */
+  return signal_to_console(n) < 0 ? -1 : n;
+#else
+  return signal_to_console(n);
+#endif
+}
+static int number_back(int n) {
+#ifdef __linux__
+  return n;
+#else
+  return signal_from_console(n);
+#endif
+}
 #define BIT(n) (1ull << ((n) - 1))
 static void mask_to_console(const linux_sigset_t* in, sigset_t* out) {
   sigemptyset(out);
-  for (int n = 1; n < 32; ++n) if ((in->bits[0] & BIT(n)) && signal_to_console(n) > 0) sigaddset(out, signal_to_console(n));
+  for (int n = 1; n < 32; ++n) if ((in->bits[0] & BIT(n)) && signal_number(n) > 0) sigaddset(out, signal_number(n));
 }
 static void mask_from_console(const sigset_t* in, linux_sigset_t* out) {
   memset(out, 0, sizeof *out);
-  for (int n = 1; n < 32; ++n) if (signal_to_console(n) > 0 && sigismember(in, signal_to_console(n)) == 1) out->bits[0] |= BIT(n);
+  for (int n = 1; n < 32; ++n) if (signal_number(n) > 0 && sigismember(in, signal_number(n)) == 1) out->bits[0] |= BIT(n);
 }
 static int fail(int e) { guest_set_errno(e); return -1; }
 
@@ -34,7 +48,7 @@ static void call_handler(int n, struct linux_siginfo* info, struct linux_ucontex
 static void on_signal(int console, siginfo_t* si, void* context) {
   int host_error = errno;
   guest_thread_enter(); /* it may hit a thread of the system */
-  int n = signal_from_console(console), e = guest_self()->guest_errno;
+  int n = number_back(console), e = guest_self()->guest_errno;
   struct linux_siginfo info = {.signo = n};
   struct linux_ucontext u;
   if (si) {
@@ -60,7 +74,7 @@ static void on_signal(int console, siginfo_t* si, void* context) {
 
 int ps5_sigaction(int n, const struct linux_sigaction* new, struct linux_sigaction* old) {
   if (n < 1 || n >= LINUX_NSIG || (new && (n == LINUX_SIGKILL || n == LINUX_SIGSTOP))) return fail(LINUX_EINVAL);
-  int console = signal_to_console(n), r = 0;
+  int console = signal_number(n), r = 0;
   if (new && console < 0) { CORE_LOG_ONCE("handler for real-time signal %d refused", n); return fail(LINUX_EINVAL); }
   low_lock(&g_lock);
   struct linux_sigaction before = g_actions[n];
@@ -84,26 +98,50 @@ int ps5_sigaction(int n, const struct linux_sigaction* new, struct linux_sigacti
   if (old) *old = before;
   return 0;
 }
+void signals_reset(void) {
+  struct linux_sigaction none;
+  memset(&none, 0, sizeof none);
+  for (int n = 1; n < 32; ++n) if (g_actions[n].handler) ps5_sigaction(n, &none, NULL);
+}
 void* ps5_signal(int n, void* handler) {
   struct linux_sigaction a = {.handler = handler, .flags = (int32_t)LINUX_SA_RESTART}, old;
   return ps5_sigaction(n, &a, &old) ? (void*)-1 : old.handler;
 }
 
-int ps5_sigaltstack(const struct linux_stack* new, struct linux_stack* old) {
-  stack_t a, b;
+/* ---- signal stacks. While the program has none, a thread uses a small one of ours, so that
+ * the crash report also works after a stack overflow. The program never sees it. ---- */
+static int use_stack(void* sp, uint64_t size, stack_t* before) {
+  stack_t a;
   memset(&a, 0, sizeof a);
+  a.ss_sp = sp;
+  a.ss_size = size;
+  a.ss_flags = sp ? 0 : SS_DISABLE;
+  return sigaltstack(&a, before) ? linux_errno(errno) : 0;
+}
+void signals_thread_starts(void* stack, uint64_t size) {
+  struct thr* t = thr_self();
+  int r = use_stack(stack, size, NULL);
+  if (r) { CORE_LOG_ONCE("no signal stack for crash reports (error %d)", r); return; }
+  t->crash_stack = stack;
+  t->crash_stack_size = size;
+}
+int ps5_sigaltstack(const struct linux_stack* new, struct linux_stack* old) {
+  struct thr* t = thr_self();
+  struct linux_stack before = t->signal_stack;
+  char here;
+  if (before.sp) before.flags = &here >= (char*)before.sp && &here < (char*)before.sp + before.size ? LINUX_SS_ONSTACK : 0;
+  else before.flags = LINUX_SS_DISABLE;
   if (new) {
     if (new->flags & ~(LINUX_SS_DISABLE | LINUX_SS_ONSTACK)) return fail(LINUX_EINVAL);
-    a.ss_sp = new->sp;
-    a.ss_size = new->size;
-    a.ss_flags = new->flags & LINUX_SS_DISABLE ? SS_DISABLE : 0;
+    if (before.flags == LINUX_SS_ONSTACK) return fail(LINUX_EPERM);
+    int off = new->flags & LINUX_SS_DISABLE;
+    if (!off && new->size < 2048) return fail(LINUX_ENOMEM);
+    int r = off ? use_stack(t->crash_stack, t->crash_stack_size, NULL) : use_stack(new->sp, new->size, NULL);
+    if (r) return fail(r);
+    if (off) memset(&t->signal_stack, 0, sizeof t->signal_stack);
+    else t->signal_stack = *new;
   }
-  if (sigaltstack(new ? &a : NULL, &b)) return guest_fail();
-  if (old) {
-    old->sp = b.ss_sp;
-    old->size = b.ss_size;
-    old->flags = (b.ss_flags & SS_DISABLE ? LINUX_SS_DISABLE : 0) | (b.ss_flags & SS_ONSTACK ? LINUX_SS_ONSTACK : 0);
-  }
+  if (old) *old = before;
   return 0;
 }
 
@@ -124,7 +162,7 @@ int ps5_sigprocmask(int how, const linux_sigset_t* new, linux_sigset_t* old) {
 /* ---- sending: only to ourselves ---- */
 int signal_self(int n) {
   if (!n) return 0;
-  int console = signal_to_console(n);
+  int console = signal_number(n);
   if (n < 0 || console <= 0) return LINUX_EINVAL;
   if (core_owns_signal(console) && (uintptr_t)g_actions[n].handler > 0) { /* not installed with the system: call it here */
     struct linux_siginfo info = {.signo = n, .code = -6, .u.kill.pid = host_getpid()};
@@ -136,7 +174,9 @@ int signal_self(int n) {
   return linux_errno(pthread_kill(pthread_self(), console));
 }
 int ps5_raise(int n) { int r = signal_self(n); return r ? fail(r) : 0; }
-int ps5_pthread_kill(struct thr* t, int n) { return thr_signal(t->tid, n); }
+int ps5_pthread_kill(struct thr* t, int n) {
+  while (!__atomic_load_n(&t->host, __ATOMIC_ACQUIRE)) host_yield(); /* not running yet */
+  return thr_signal(t->tid, n); }
 int ps5_kill(int pid, int n) {
   if (pid && pid != host_getpid()) { CORE_LOG_ONCE("kill of another process refused (signal %d)", n); return fail(LINUX_ESRCH); }
   return ps5_raise(n); /* any thread of the process may get it: take this one */
