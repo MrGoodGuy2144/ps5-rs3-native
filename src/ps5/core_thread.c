@@ -5,6 +5,7 @@
 #include <machine/sysarch.h>
 #include "core_internal.h"
 #include "core_layout.h"
+#include "files.h"
 #include "loader.h"
 #include "threads.h"
 
@@ -45,6 +46,7 @@ void guest_thread_leave(void) {
   struct guest_thread* t = guest_self();
   core_run_thread_exit(t);
   threads_thread_ends(); /* pthread keys */
+  files_thread_end();
   core_heap_thread_done();
   if (t->system_thread) pthread_setspecific(g_key, NULL);
   uint64_t base = t->host_base;

@@ -21,6 +21,8 @@
 #define MI_DEFAULT_ALLOW_THP 0
 #define MI_PRIM_CUSTOM "../../../../src/ps5/core_heap_os.h"
 #pragma GCC diagnostic ignored "-Wunused-parameter"
+#include <unistd.h>
+#define pathconf(path, what) 1024L /* mimalloc's unused realpath; the real one would need libkernel_sys */
 #include "../../third_party/mimalloc/src/static.c"
 #include "mimalloc-stats.h"
 

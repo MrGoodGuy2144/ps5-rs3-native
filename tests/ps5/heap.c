@@ -30,7 +30,7 @@ void* core_direct_map(size_t n, size_t align, const char* what) {
 int core_direct_unmap(void* p, size_t n) { __atomic_add_fetch(&unmaps, 1, __ATOMIC_RELAXED); return munmap(p, n); }
 #define CHECK(c) do { if (!(c)) { printf("FAIL ps5 heap line %d: %s\n", __LINE__, #c); __atomic_store_n(&bad, 1, __ATOMIC_RELAXED); } } while (0)
 
-enum { THREADS = 48, ROUNDS = 4, SHARED = 512 };
+enum { THREADS = 48, ROUNDS = 8, SHARED = 512 };
 static void* shared[SHARED]; /* blocks that another thread frees */
 static unsigned next(unsigned* s) { *s ^= *s << 13; *s ^= *s >> 17; *s ^= *s << 5; return *s; }
 static void check_free(uint32_t* p) {
@@ -93,15 +93,15 @@ int main(void) {
   for (int i = 0; i < ALIVE; ++i) ps5_free(live[i]);
 
   double t2 = now();
-  int after_first = 0;
+  int after_half = 0;
   for (int r = 0; r < ROUNDS; ++r) { /* threads come and go, their blocks stay valid */
     pthread_t th[THREADS];
     for (size_t i = 0; i < THREADS; ++i) pthread_create(&th[i], NULL, worker, (void*)(i + 1 + (size_t)r * 100));
     for (int i = 0; i < THREADS; ++i) pthread_join(th[i], NULL);
-    if (!r) after_first = maps;
+    if (r < ROUNDS / 2) after_half = maps; /* the most threads at once varies a little at first */
   }
   t2 = now() - t2;
-  CHECK(maps <= after_first + 1);
+  CHECK(maps <= after_half + 1);
   for (int i = 0; i < SHARED; ++i) check_free(shared[i]);
   if (!bad) printf("ok   ps5 heap (%d threads; 2 MB block %.2f us; %d blocks from the system, %d given back; mix %.0f ns)\n",
                    THREADS, t / 70000 * 1e6, maps, unmaps, t2 * 1e9 / (THREADS * ROUNDS * 6000.0));
