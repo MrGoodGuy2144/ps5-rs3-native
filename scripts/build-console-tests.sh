@@ -22,5 +22,9 @@ if [[ ${1:-} == --all ]]; then
     (cd "$out/tests" && timeout 20 "./$n" one "two words" >"$n.expected" 2>/dev/null) || { echo "$n fails on the PC"; exit 1; }
     echo "$n one two words" >>"$out/run-tests.txt"
   done
+  if [[ -n ${SQLITE_DIR:-} ]]; then # files and locks under the real SQLite
+    gcc -O1 -fPIC -pie -rdynamic -Wl,-z,now -Wl,-z,nopack-relative-relocs,-z,max-page-size=0x4000 -w -std=gnu17 -DSQLITE_HOMEGROWN_RECURSIVE_MUTEX=1 -DSQLITE_OMIT_LOAD_EXTENSION -I"$SQLITE_DIR" -o "$out/tests/files_sqlite" tests/files/sqlite_prog.c "$SQLITE_DIR/sqlite3.c" -lpthread -lm
+    (cd "$out/tests" && ./files_sqlite >files_sqlite.expected); echo files_sqlite >>"$out/run-tests.txt"
+  fi
 fi
 echo "Test data: $PWD/$out ($(ls "$out/tests" | wc -l) files)"
