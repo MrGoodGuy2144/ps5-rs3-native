@@ -1,0 +1,17 @@
+# The OpenGL driver of the app
+
+ps5-opengl 1.0.5 by BlackBearReloaded (source commit ad0d38a, GPL-3.0-or-later, based on Mesa 26.2.8), as released, except for
+three objects that are rebuilt with `patches/`:
+
+- `0001` to `0005`: faster draw calls, compressed textures and uploads; copied from the probe's branch (`probe-gl`, commit
+  ae4f931), where their tests and the switches (`PS5GL_FAST=<sum>` in env.txt) are described. Newer ones can be copied over them.
+- `9001`: off-screen surfaces up to 3840x2160 in every screen mode, because the client's window is one (src/ps5/egl.c).
+
+`make driver` (build.sh) makes `.local/gl-sdk`, and `make app` does it when needed. It needs two things, by default links:
+
+- `.local/src-1.0.5` (or `GL_SOURCE`): the source with submodules and Mesa's generated headers in `build/mesa-host`
+- `.local/gl105/ps5-opengl-sdk-1.0.5` (or `GL_RELEASE`): the unpacked release; its checksums are checked
+
+In all archives some C library calls are renamed to `gldrv_*`; `src/ps5/egl_console.c` has them: memory comes from the program's
+heap, direct memory is counted and limited, output goes to `/data/rs3-native/driver.txt`, settings come from env.txt, and giving
+up ends in our log.

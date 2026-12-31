@@ -18,6 +18,12 @@ Read `docs/ps5-design.md` for the reasons. This page is the practical part.
 - `tests/progs/t_*.c` print PASS/FAIL and run four ways: normally, through the PC loader, against the console's code
   on the PC (`tests/ps5/run_*.c`), and on the console. After adding an `OWN` to threads.def or net.def, renew
   `tests/ps5/pc/rename_<area>.h` with `scripts/gen-rename.py`.
+- EGL: every window of the program is an off-screen surface; `egl_show.c` copies the main window's to the screen in an OpenGL
+  context of our own and adds pointer, menu and frame counter there. Settings in env.txt: `RS3N_DIRECT=1` draws directly to the
+  screen when the window has its size (saves the copy, but copies from or to the window then run on the CPU);
+  `RS3N_DEBUG=1` logs frame times and memory every 10 s and shows OpenGL calls in crash reports; `PS5GL_FAST` see
+  `driver/README.md`. `driver.txt` has what the driver prints, `shader-cache/` the compiled shaders of earlier runs.
+- Thread variables (`__thread`) work everywhere through `egl_tls.c`; it must stay linked in, the compiler's version is wrong here.
 - Console prototypes that the SDK headers lack go into `src/ps5/sce.h` or your own file.
 - Each `tests/ps5/<name>.c` is compiled on the PC with the sources named in its
   `sources: ... */` comment line and must print `ok ...` lines and return 0.
@@ -28,6 +34,8 @@ Read `docs/ps5-design.md` for the reasons. This page is the practical part.
 
 1. `make app` and `scripts/build-console-tests.sh` (`--all` adds `tests/progs`, once every area is in).
 2. Install `dist/PPSA84173`; copy the contents of `dist/rs3-native-data/` to `/data/rs3-native/`.
+   `--sdl` or `--egl` instead makes `sdl_window` or `egl_scene` the only test: they show something and want somebody to try
+   pointer and menu.
    With `run-tests.txt` there the app runs the tests, without it the client in `client/`.
 3. `/data/rs3-native/log.txt` is the log of the last start, `log-before.txt` of the one before. Columns: seconds,
    program thread (0 = none), text. Look for `PASS`, `FAIL`, `CRASH`, `STOPPED`, and `DONE` at the end.

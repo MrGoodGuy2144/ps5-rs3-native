@@ -7,7 +7,13 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
-#include "core.h"
+#include "core_internal.h"
+
+#ifdef __linux__ /* tests/egl/tls_test.c */
+#define ENTERED() (SELF()->magic == GUEST_MAGIC)
+#else
+#define ENTERED() guest_thread_entered()
+#endif
 
 struct variable { size_t size, align; uintptr_t index; /* 0: not used yet */ const void* initial; };
 struct at_exit { void (*call)(void*); void* object; struct at_exit* next; };
@@ -20,7 +26,7 @@ static uintptr_t g_count;
 
 static void set_block(struct block* b) {
   pthread_setspecific(g_key, b);
-  if (guest_thread_entered()) guest_self()->tls_block = b;
+  if (ENTERED()) SELF()->tls_block = b;
 }
 static void free_block(void* p) {
   struct block* b = p;
@@ -80,8 +86,8 @@ static __attribute__((noinline)) void* slow(struct variable* v) {
 }
 
 void* __emutls_get_address(struct variable* v) {
-  if (__builtin_expect(guest_thread_entered(), 1)) {
-    const struct block* b = guest_self()->tls_block;
+  if (__builtin_expect(ENTERED(), 1)) {
+    const struct block* b = SELF()->tls_block;
     uintptr_t index = __atomic_load_n(&v->index, __ATOMIC_ACQUIRE);
     if (__builtin_expect(b && index && index <= b->count && b->slots[index - 1], 1)) return b->slots[index - 1];
   }

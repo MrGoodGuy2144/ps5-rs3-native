@@ -5,6 +5,9 @@ Unofficial; not affiliated with Jagex or Sony. No Jagex files are included. GPL-
 
 Based on ps5-native-app-boilerplate and ps5-opengl (BlackBearReloaded) and slx (ZackBeal).
 
+The OpenGL driver is ps5-opengl 1.0.5 (BlackBearReloaded, GPL-3.0-or-later, based on Mesa) with patches, see
+`driver/README.md`. `src/ps5/egl_tls.c` comes from ps5-openwheels, based on syobon-action-ps5 by Andrei Kvapil.
+
 ## Loader (PC stage)
 
 `src/loader` maps the client and its bundled OpenSSL into our own process and binds every import through

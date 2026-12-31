@@ -1,0 +1,649 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ps5-rs3-native <noreply@invalid>
+Date: Thu, 31 Dec 2026 16:05:56 -0500
+Subject: [PATCH] Compressed textures as the GPU reads them (S3TC, RGTC, BPTC)
+
+Mesa unpacked them to RGBA8 because the driver did not list the formats.
+They now stay compressed, in the 64 KiB standard swizzle (or linear, with
+PS5_FAST_BC_LINEAR; 3D textures are always linear). PS5_FAST_BC off is the
+old behaviour.
+---
+ src/gallium/ps5/ps5_screen.c | 232 +++++++++++++++++++++++++++++++----
+ src/gallium/ps5/ps5_tiling.h | 142 +++++++++++++++++++++
+ src/platform/ps5_fast.h      |   7 +-
+ 3 files changed, 354 insertions(+), 27 deletions(-)
+ create mode 100644 src/gallium/ps5/ps5_tiling.h
+
+diff --git a/src/gallium/ps5/ps5_screen.c b/src/gallium/ps5/ps5_screen.c
+index 9eab369..85c29d8 100644
+--- a/src/gallium/ps5/ps5_screen.c
++++ b/src/gallium/ps5/ps5_screen.c
+@@ -43,6 +43,7 @@ ps5_runtime_printf(const char *format, ...)
+ #include "psbc_compile.h"
+ #include "ps5_agc_package.h"
+ #include "ps5_fast.h"
++#include "ps5_tiling.h"
+ #include "ps5_profile_log.h"
+ #include "util/ralloc.h"
+ #include "util/cache_ops.h"
+@@ -124,6 +125,7 @@ struct ps5_screen {
+    struct pipe_screen base;
+    struct pipe_resource *render_pool;
+    uint64_t render_arena_bitmap[PS5_RENDER_ARENA_BITMAP_WORDS];
++   bool block_formats; /* PS5_FAST_BC when the newest context started */
+    simple_mtx_t resource_mutex;
+    simple_mtx_t submit_mutex;
+ };
+@@ -645,6 +647,7 @@ struct ps5_resource {
+    size_t texture_published_bytes, stencil_published_bytes;
+    bool external_cpu_access;
+    uint64_t last_batch; /* number of the youngest batch that pins it */
++   bool block_tiled; /* compressed, in the layout of ps5_tiling.h */
+    bool gpu_written; /* CPU-cached lines may predate a compute write */
+    struct pipe_resource *render_pool_owner;
+    struct pipe_resource *stencil_sample;
+@@ -1478,10 +1481,57 @@ ps5_core_sampled_texture_format(enum pipe_format format)
+    }
+ }
+ 
++/* Compressed formats the texture unit reads: S3TC, RGTC, BPTC. */
++static bool
++ps5_block_format(enum pipe_format format)
++{
++   switch (format) {
++   case PIPE_FORMAT_DXT1_RGB:
++   case PIPE_FORMAT_DXT1_RGBA:
++   case PIPE_FORMAT_DXT3_RGBA:
++   case PIPE_FORMAT_DXT5_RGBA:
++   case PIPE_FORMAT_DXT1_SRGB:
++   case PIPE_FORMAT_DXT1_SRGBA:
++   case PIPE_FORMAT_DXT3_SRGBA:
++   case PIPE_FORMAT_DXT5_SRGBA:
++   case PIPE_FORMAT_RGTC1_UNORM:
++   case PIPE_FORMAT_RGTC1_SNORM:
++   case PIPE_FORMAT_RGTC2_UNORM:
++   case PIPE_FORMAT_RGTC2_SNORM:
++   case PIPE_FORMAT_BPTC_RGBA_UNORM:
++   case PIPE_FORMAT_BPTC_SRGBA:
++   case PIPE_FORMAT_BPTC_RGB_FLOAT:
++   case PIPE_FORMAT_BPTC_RGB_UFLOAT:
++      return true;
++   default:
++      return false;
++   }
++}
++
++/* Mesa's AMD drivers never use a linear layout for these formats, so neither
++ * does this one, except for 3D textures, whose tiles have a third dimension. */
++static bool
++ps5_block_tiled_layout(const struct pipe_resource *templ)
++{
++   return ps5_block_format(templ->format) && !PS5_FAST(BC_LINEAR) &&
++          (templ->target == PIPE_TEXTURE_2D || templ->target == PIPE_TEXTURE_2D_ARRAY ||
++           templ->target == PIPE_TEXTURE_CUBE || templ->target == PIPE_TEXTURE_CUBE_ARRAY);
++}
++
++static size_t
++ps5_block_tiled_levels(const struct pipe_resource *templ, struct ps5_tile_level levels[PIPE_MAX_TEXTURE_LEVELS])
++{
++   return ps5_tile_layout(util_format_get_blocksize(templ->format),
++                          util_format_get_nblocksx(templ->format, templ->width0),
++                          util_format_get_nblocksy(templ->format, templ->height0),
++                          templ->last_level + 1u, levels);
++}
++
+ static bool
+ ps5_sampled_texture_format(enum pipe_format format)
+ {
+    return format == PIPE_FORMAT_R8G8B8A8_UNORM ||
++          ps5_block_format(format) ||
+           (PS5_ENABLE_SRGB_CANDIDATE &&
+            format == PIPE_FORMAT_R8G8B8A8_SRGB) ||
+           (PS5_ENABLE_TEXTURE_RG_CANDIDATE &&
+@@ -1861,6 +1911,8 @@ ps5_compute_image_array_resource(const struct pipe_resource *resource)
+ static unsigned
+ ps5_texture_format_size(enum pipe_format format)
+ {
++   if (ps5_block_format(format))
++      return util_format_get_blocksize(format);
+    if (PS5_ENABLE_CORE_TEXTURE_FORMATS_CANDIDATE &&
+        ps5_core_sampled_texture_format(format))
+       return util_format_get_blocksize(format);
+@@ -1911,8 +1963,9 @@ ps5_texture_format_size(enum pipe_format format)
+ static bool
+ ps5_texture_descriptor_format(enum pipe_format format, uint32_t *word1)
+ {
+-   if (PS5_ENABLE_CORE_TEXTURE_FORMATS_CANDIDATE &&
+-       ps5_core_sampled_texture_format(format)) {
++   if (ps5_block_format(format) ||
++       (PS5_ENABLE_CORE_TEXTURE_FORMATS_CANDIDATE &&
++        ps5_core_sampled_texture_format(format))) {
+       const struct gfx10_format *native = &gfx10_format_table[format];
+ 
+       if (!native->img_format || native->buffers_only)
+@@ -1960,8 +2013,8 @@ ps5_texture_descriptor_format(enum pipe_format format, uint32_t *word1)
+ static unsigned
+ ps5_format_swizzle(enum pipe_format format, unsigned swizzle)
+ {
+-   if (swizzle < 4 && ps5_storage_image_texel_size(format) &&
+-       swizzle >= ps5_storage_image_channels(format))
++   if (swizzle < 4 && (ps5_block_format(format) || (ps5_storage_image_texel_size(format) &&
++       swizzle >= ps5_storage_image_channels(format))))
+       return util_format_description(format)->swizzle[swizzle];
+    return swizzle;
+ }
+@@ -4274,8 +4327,8 @@ ps5_prepare_texture(struct ps5_context *context,
+                  texture->base.last_level ||
+                  texture->level_stride[0] !=
+                     texture->base.width0 * format_size
+-              : texture->level_stride[0] !=
+-                   ((format_size * texture->base.width0 + 255u) & ~255u)) ||
++              : !texture->block_tiled && texture->level_stride[0] !=
++                   ((util_format_get_stride(texture->base.format, texture->base.width0) + 255u) & ~255u)) ||
+           !ps5_texture_view_target_compatible(texture->base.target,
+                                               view->target) ||
+           !ps5_texture_view_format_compatible(texture->base.format,
+@@ -4406,6 +4459,7 @@ ps5_prepare_texture(struct ps5_context *context,
+                        : descriptor_target == PIPE_TEXTURE_3D
+                           ? UINT32_C(0xa0000000)
+                           : UINT32_C(0x90000000)) |
++                      (texture->block_tiled ? UINT32_C(9) << 20 : 0) | /* SW_64KB_S */
+                       swizzle[0] |
+                       (swizzle[1] << 3) | (swizzle[2] << 6) |
+                       (swizzle[3] << 9) |
+@@ -4787,6 +4841,16 @@ ps5_resource_layout(const struct pipe_resource *templ, size_t *size,
+       return false;
+ 
+    linear_sampled = ps5_linear_sampled_layout(templ);
++   if (ps5_block_tiled_layout(templ) && templ->last_level < PIPE_MAX_TEXTURE_LEVELS) {
++      struct ps5_tile_level levels[PIPE_MAX_TEXTURE_LEVELS];
++
++      total = ps5_block_tiled_levels(templ, levels);
++      if (total > SIZE_MAX / templ->array_size || templ->nr_samples > 1)
++         return false;
++      *stride = util_format_get_stride(templ->format, templ->width0);
++      *size = total * templ->array_size;
++      return true;
++   }
+    if (linear_sampled &&
+        (templ->last_level > 15 ||
+         (templ->last_level && !PS5_ENABLE_TEXTURE_MIPMAP_CANDIDATE)))
+@@ -5182,8 +5246,11 @@ ps5_resource_create_unlocked(struct pipe_screen *screen,
+          ~(size_t)(PS5_RENDER_ALIGNMENT - 1u);
+       allocation_alignment = PS5_RENDER_ALIGNMENT;
+    } else {
+-      allocation_size = (size + PS5_DIRECT_ALIGNMENT - 1) &
+-                        ~(size_t)(PS5_DIRECT_ALIGNMENT - 1);
++      resource->block_tiled = ps5_block_tiled_layout(templ);
++      if (resource->block_tiled)
++         allocation_alignment = PS5_TILE_BYTES;
++      allocation_size = (size + allocation_alignment - 1) &
++                        ~(allocation_alignment - 1);
+    }
+    /* Keep persistent textures from displacing transient buffer allocations. */
+    if (PS5_ENABLE_SHARED_RENDER_POOL_CANDIDATE && ps5->render_pool &&
+@@ -5368,7 +5435,13 @@ primary_ready:
+       size_t offset = 0;
+       bool linear_sampled = ps5_linear_sampled_layout(templ);
+ 
+-      if (linear_sampled) {
++      if (resource->block_tiled) {
++         /* The strides are those of a CPU copy; see ps5_transfer_map. */
++         for (level = 0; level <= templ->last_level; ++level)
++            resource->level_stride[level] = util_format_get_stride(
++               templ->format, u_minify(templ->width0, level));
++         offset = size / templ->array_size;
++      } else if (linear_sampled) {
+          for (level = templ->last_level + 1; level-- > 0;) {
+             unsigned width =
+                ps5_linear_mip_storage_extent(templ->width0, level);
+@@ -5616,6 +5689,30 @@ ps5_resource_image_descriptor(struct pipe_resource *base, uint32_t descriptor[8]
+    const struct ps5_resource *resource = (const struct ps5_resource *)base;
+    uint32_t format;
+    const bool sampled = required_bind == PIPE_BIND_SAMPLER_VIEW;
++   if (base && descriptor && ps5_block_format(base->format)) {
++      const uintptr_t address = (uintptr_t)resource->data;
++      const uint32_t type = base->target == PIPE_TEXTURE_3D ? 0xa : base->target == PIPE_TEXTURE_2D_ARRAY ? 0xd :
++                            ps5_cube_texture_target(base->target) ? 0xb : 0x9;
++      uint32_t swizzle = 0, selector;
++      for (unsigned c = 0; c < 4; ++c)
++         swizzle |= (ps5_texture_descriptor_swizzle(c, base->format, &selector) ? selector : 0) << 3 * c;
++      if (!sampled || !address || (address & 255u) || address >> 48 ||
++          !(base->bind & PIPE_BIND_SAMPLER_VIEW) || base->last_level > 15 ||
++          first_level > last_level || last_level > base->last_level ||
++          !ps5_texture_descriptor_format(base->format, &format))
++         return -1;
++      const uint32_t srd[8] = {
++         address >> 8,
++         format | (((base->width0 - 1u) & 3u) << 30) | (uint32_t)(address >> 40),
++         ((base->width0 - 1u) >> 2) | ((base->height0 - 1u) << 14) | UINT32_C(0x80000000),
++         type << 28 | (resource->block_tiled ? UINT32_C(9) << 20 : 0) | swizzle |
++            (first_level << 12) | (last_level << 16),
++         type == 0x9 ? 0 : type == 0xa ? base->depth0 - 1u : base->array_size - 1u,
++         UINT32_C(0x00400000) | (base->last_level << 4), 0, 0,
++      };
++      memcpy(descriptor, srd, sizeof(srd));
++      return 0;
++   }
+    const bool srgb = base && sampled && base->format == PIPE_FORMAT_R8G8B8A8_SRGB;
+    const bool depth = base && sampled && base->format == PIPE_FORMAT_Z32_FLOAT &&
+                       ps5_linear_sampled_layout(base);
+@@ -6055,6 +6152,13 @@ ps5_is_format_supported(struct pipe_screen *screen, enum pipe_format format,
+               (PS5_ENABLE_MSAA4_CANDIDATE && sample_count == 4 &&
+                storage_sample_count == 4));
+ 
++   if (ps5_block_format(format))
++      return ((struct ps5_screen *)screen)->block_formats && ps5_sampled_texture_target(target) &&
++             target != PIPE_TEXTURE_1D && target != PIPE_TEXTURE_1D_ARRAY &&
++             target != PIPE_TEXTURE_RECT && target != PIPE_BUFFER &&
++             sample_count <= 1 && storage_sample_count <= 1 &&
++             bindings == PIPE_BIND_SAMPLER_VIEW;
++
+    if (sample_count > 1 || storage_sample_count > 1)
+       return ps5_msaa4_color_support(format, target, sample_count,
+                                      storage_sample_count, bindings) ||
+@@ -6263,6 +6367,33 @@ ps5_is_format_supported(struct pipe_screen *screen, enum pipe_format format,
+           !(bindings & ~supported_bindings);
+ }
+ 
++/* Between a transfer's own rows and the tiles. */
++static void
++ps5_copy_block_tiled(const struct ps5_transfer *transfer, bool write)
++{
++   struct ps5_resource *resource = (struct ps5_resource *)transfer->base.resource;
++   const enum pipe_format format = resource->base.format;
++   const struct pipe_box *box = &transfer->base.box;
++   struct ps5_tile_level levels[PIPE_MAX_TEXTURE_LEVELS];
++
++   ps5_block_tiled_levels(&resource->base, levels);
++   const struct ps5_tile_level *level = &levels[transfer->base.level];
++   const unsigned first = (level->y + box->y / 4) / 64;
++   const unsigned last = (level->y + (box->y + box->height - 1) / 4) / 64;
++   const size_t row = (size_t)level->pitch * PS5_TILE_BYTES;
++   for (int z = 0; z < box->depth; ++z) {
++      uint8_t *tiles = resource->data + (size_t)(box->z + z) * resource->layer_stride;
++      if (!ps5_tile_copy(util_format_get_blocksize(format), level, tiles,
++                         (uint8_t *)transfer->staging + z * transfer->base.layer_stride, transfer->base.stride,
++                         box->x / 4, box->y / 4, util_format_get_nblocksx(format, box->width),
++                         util_format_get_nblocksy(format, box->height), write))
++         /* Some cache lines were written in part. */
++         ps5_flush_gpu_data(tiles + level->offset + first * row, (last - first + 1) * row);
++   }
++   if (write)
++      _mm_sfence();
++}
++
+ static bool
+ ps5_map_bounds(const struct ps5_resource *resource, unsigned level,
+                const struct pipe_box *box, size_t *offset)
+@@ -6300,9 +6431,9 @@ ps5_map_bounds(const struct ps5_resource *resource, unsigned level,
+                ? MAX2(resource->base.depth0 >> level, 1u)
+                : resource->base.array_size;
+    if ((uint64_t)(unsigned)box->x + (unsigned)box->width >
+-          (resource->base.width0 >> level ? resource->base.width0 >> level : 1) ||
++          align(u_minify(resource->base.width0, level), block_width) ||
+        (uint64_t)(unsigned)box->y + (unsigned)box->height >
+-          (resource->base.height0 >> level ? resource->base.height0 >> level : 1) ||
++          align(u_minify(resource->base.height0, level), block_height) ||
+        (uint64_t)(unsigned)box->z + (unsigned)box->depth >
+           layers)
+       return false;
+@@ -7391,6 +7522,20 @@ ps5_transfer_map(struct pipe_context *context, struct pipe_resource *base,
+       transfer->base.offset = 0;
+       return transfer->staging;
+    }
++   if (resource->block_tiled) {
++      transfer->base.stride = util_format_get_stride(base->format, box->width);
++      transfer->base.layer_stride = (size_t)transfer->base.stride * util_format_get_nblocksy(base->format, box->height);
++      transfer->base.offset = 0;
++      if (!transfer->base.layer_stride ||
++          !ps5_transfer_alloc_staging(transfer, transfer->base.layer_stride * box->depth)) {
++         free(transfer);
++         *out_transfer = NULL;
++         return NULL;
++      }
++      if (usage & PIPE_MAP_READ)
++         ps5_copy_block_tiled(transfer, false);
++      return transfer->staging;
++   }
+    if ((usage & PIPE_MAP_READ) && resource->base.target == PIPE_BUFFER)
+       ps5_flush_gpu_data(resource->data + offset, (size_t)box->width);
+    return resource->data + offset;
+@@ -7448,7 +7593,10 @@ ps5_transfer_unmap(struct pipe_context *context,
+    const bool convert = ps5->staging && (transfer->usage & PIPE_MAP_WRITE);
+    const int64_t start = convert ? os_time_get_nano() : 0;
+ #endif
+-   if (ps5->staging && (transfer->usage & PIPE_MAP_WRITE) &&
++   if (resource->block_tiled) {
++      if (transfer->usage & PIPE_MAP_WRITE)
++         ps5_copy_block_tiled(ps5, true);
++   } else if (ps5->staging && (transfer->usage & PIPE_MAP_WRITE) &&
+        (transfer->resource->bind & PIPE_BIND_DEPTH_STENCIL) &&
+        !resource->depth_staging_size &&
+        (transfer->resource->format == PIPE_FORMAT_Z32_FLOAT ||
+@@ -8527,7 +8675,7 @@ ps5_blit(struct pipe_context *context, const struct pipe_blit_info *info)
+        info->num_window_rectangles || info->alpha_blend ||
+        (info->filter != PIPE_TEX_FILTER_NEAREST &&
+         info->filter != PIPE_TEX_FILTER_LINEAR) ||
+-       !ps5_render_target_format(info->src.format) ||
++       (!ps5_render_target_format(info->src.format) && !ps5_block_format(info->src.format)) ||
+        !ps5_render_target_format(info->dst.format) ||
+        util_format_is_pure_uint(info->src.format) !=
+           util_format_is_pure_uint(info->dst.format) ||
+@@ -8594,10 +8742,36 @@ ps5_blit(struct pipe_context *context, const struct pipe_blit_info *info)
+    dst_pixel_size = ps5_texture_format_size(info->dst.format);
+    if (!src_pixel_size || !dst_pixel_size)
+       return;
++   enum pipe_format src_format = info->src.format;
++   float *decoded = NULL;
++   const struct pipe_box texels = src_box;
++   if (ps5_block_format(src_format)) {
++      src_box.x &= ~3;
++      src_box.y &= ~3;
++      src_box.width = align(texels.x + texels.width, 4) - src_box.x;
++      src_box.height = align(texels.y + texels.height, 4) - src_box.y;
++   }
+    src = ps5_transfer_map(context, info->src.resource, info->src.level,
+                           PIPE_MAP_READ, &src_box, &src_transfer);
+    if (!src)
+       return;
++   unsigned src_stride = src_transfer->stride;
++   if (ps5_block_format(src_format)) {
++      /* Decode whole blocks first; the loop below then reads plain floats. */
++      src_pixel_size = 4 * sizeof(float);
++      src_stride = src_box.width * src_pixel_size;
++      decoded = malloc((size_t)src_stride * src_box.height);
++      if (!decoded) {
++         ps5_transfer_unmap(context, src_transfer);
++         return;
++      }
++      util_format_read_4(src_format, decoded, src_stride, src, src_transfer->stride,
++                         0, 0, src_box.width, src_box.height);
++      src = (uint8_t *)decoded + (size_t)(texels.y - src_box.y) * src_stride +
++            (size_t)(texels.x - src_box.x) * src_pixel_size;
++      src_format = PIPE_FORMAT_R32G32B32A32_FLOAT;
++      src_box = texels;
++   }
+    dst_resource = (struct ps5_resource *)info->dst.resource;
+    direct_tiled_dst =
+       (dst_resource->base.bind & PIPE_BIND_RENDER_TARGET) &&
+@@ -8610,6 +8784,7 @@ ps5_blit(struct pipe_context *context, const struct pipe_blit_info *info)
+           !ps5_map_bounds(dst_resource, info->dst.level, &info->dst.box,
+                           &ignored_offset)) {
+          ps5_transfer_unmap(context, src_transfer);
++         free(decoded);
+          return;
+       }
+       dst = dst_resource->data;
+@@ -8620,6 +8795,7 @@ ps5_blit(struct pipe_context *context, const struct pipe_blit_info *info)
+                              &info->dst.box, &dst_transfer);
+       if (!dst) {
+          ps5_transfer_unmap(context, src_transfer);
++         free(decoded);
+          return;
+       }
+    }
+@@ -8657,6 +8833,7 @@ ps5_blit(struct pipe_context *context, const struct pipe_blit_info *info)
+             if (tiled > dst_resource->allocation_size ||
+                 dst_resource->allocation_size - tiled < dst_pixel_size) {
+                ps5_transfer_unmap(context, src_transfer);
++               free(decoded);
+                return;
+             }
+             dst_pixel = dst_resource->data + tiled;
+@@ -8705,20 +8882,20 @@ ps5_blit(struct pipe_context *context, const struct pipe_blit_info *info)
+             float ty = (float)wy1 / 65536.0f;
+ 
+             util_format_unpack_rgba(
+-               info->src.format, p00.ui,
+-               src + (size_t)iy0 * src_transfer->stride +
++               src_format, p00.ui,
++               src + (size_t)iy0 * src_stride +
+                   (size_t)ix0 * src_pixel_size, 1);
+             util_format_unpack_rgba(
+-               info->src.format, p10.ui,
+-               src + (size_t)iy0 * src_transfer->stride +
++               src_format, p10.ui,
++               src + (size_t)iy0 * src_stride +
+                   (size_t)ix1 * src_pixel_size, 1);
+             util_format_unpack_rgba(
+-               info->src.format, p01.ui,
+-               src + (size_t)iy1 * src_transfer->stride +
++               src_format, p01.ui,
++               src + (size_t)iy1 * src_stride +
+                   (size_t)ix0 * src_pixel_size, 1);
+             util_format_unpack_rgba(
+-               info->src.format, p11.ui,
+-               src + (size_t)iy1 * src_transfer->stride +
++               src_format, p11.ui,
++               src + (size_t)iy1 * src_stride +
+                   (size_t)ix1 * src_pixel_size, 1);
+             for (unsigned channel = 0; channel < 4; ++channel) {
+                float top = p00.f[channel] +
+@@ -8730,14 +8907,14 @@ ps5_blit(struct pipe_context *context, const struct pipe_blit_info *info)
+             }
+          } else {
+             const uint8_t *src_pixel =
+-               src + (size_t)sy * src_transfer->stride +
++               src + (size_t)sy * src_stride +
+                      (size_t)sx * src_pixel_size;
+ 
+-            if (info->src.format == info->dst.format && !info->swizzle_enable) {
++            if (src_format == info->dst.format && !info->swizzle_enable) {
+                memcpy(dst_pixel, src_pixel, src_pixel_size);
+                continue;
+             }
+-            util_format_unpack_rgba(info->src.format, result.ui, src_pixel, 1);
++            util_format_unpack_rgba(src_format, result.ui, src_pixel, 1);
+          }
+          if (info->swizzle_enable) {
+             union pipe_color_union swizzled;
+@@ -8754,6 +8931,7 @@ ps5_blit(struct pipe_context *context, const struct pipe_blit_info *info)
+    else
+       ps5_transfer_unmap(context, dst_transfer);
+    ps5_transfer_unmap(context, src_transfer);
++   free(decoded);
+    printf("[ps5-gallium] software-blit color=%ux%u->%dx%d filter=%u\n",
+           src_width, src_height, info->dst.box.width, info->dst.box.height,
+           info->filter);
+@@ -8786,11 +8964,11 @@ ps5_texture_subdata(struct pipe_context *context,
+    for (z = 0; z < (unsigned)box->depth; ++z) {
+       unsigned y;
+ 
+-      for (y = 0; y < (unsigned)box->height; ++y)
++      for (y = 0; y < util_format_get_nblocksy(resource->format, box->height); ++y)
+          memcpy(destination + z * transfer->layer_stride +
+                    y * transfer->stride,
+                 source + z * layer_stride + y * stride,
+-                (size_t)box->width * format_size);
++                util_format_get_stride(resource->format, box->width));
+    }
+    context->texture_unmap(context, transfer);
+ }
+@@ -18302,6 +18480,7 @@ ps5_context_create(struct pipe_screen *screen, void *priv, unsigned flags)
+    context = calloc(1, sizeof(*context));
+    if (!context)
+       return NULL;
++   ((struct ps5_screen *)screen)->block_formats = PS5_FAST(BC);
+ 
+    memset(&descriptor_template, 0, sizeof(descriptor_template));
+    descriptor_template.target = PIPE_BUFFER;
+@@ -18570,6 +18749,7 @@ ps5_screen_create(void)
+    if (!screen)
+       return NULL;
+ 
++   screen->block_formats = PS5_FAST(BC);
+    simple_mtx_init(&screen->resource_mutex, mtx_plain);
+    simple_mtx_init(&screen->submit_mutex, mtx_plain);
+ 
+diff --git a/src/gallium/ps5/ps5_tiling.h b/src/gallium/ps5/ps5_tiling.h
+new file mode 100644
+index 0000000..0ac7fc3
+--- /dev/null
++++ b/src/gallium/ps5/ps5_tiling.h
+@@ -0,0 +1,142 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* The 64 KiB "standard" swizzle (SW_64KB_S) for 8 and 16 byte elements, which
++ * is what compressed textures are made of. Unlike the render target layouts it
++ * does not depend on the number of memory pipes. All coordinates count
++ * elements, that is 4x4 texel blocks. driver/host/tiling.sh compares every
++ * address with AMD's address library. */
++#ifndef PS5_TILING_H
++#define PS5_TILING_H
++
++#include <emmintrin.h>
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++#define PS5_TILE_BYTES 0x10000u
++
++struct ps5_tile_level {
++   size_t offset;     /* first 64 KiB tile of this level */
++   unsigned pitch;    /* tiles per row */
++   unsigned x, y;     /* where the level starts inside the shared tail tile */
++};
++
++static inline unsigned
++ps5_tile_max(unsigned a, unsigned b)
++{
++   return a > b ? a : b;
++}
++
++/* Levels in the chain: the small ones share the first tile, then the others
++ * follow from small to large. Returns the size of one layer. */
++static inline size_t
++ps5_tile_layout(unsigned bytes, unsigned width, unsigned height, unsigned levels,
++                struct ps5_tile_level *out)
++{
++   const unsigned tile_width = bytes == 8 ? 128 : 64, tile_height = 64;
++   unsigned first = levels;
++   size_t size = 0;
++
++   for (unsigned i = 0; levels > 1 && i < levels; ++i) {
++      const unsigned w = ps5_tile_max((width + (1u << i) - 1u) >> i, 1);
++      const unsigned h = ps5_tile_max((height + (1u << i) - 1u) >> i, 1);
++      if (w <= tile_width / 2 && h <= tile_height && levels - i <= 12) {
++         first = i;
++         size = PS5_TILE_BYTES;
++         break;
++      }
++   }
++   for (unsigned i = levels; i-- > 0;) {
++      const unsigned w = ps5_tile_max((width + (1u << i) - 1u) >> i, 1);
++      const unsigned h = ps5_tile_max((height + (1u << i) - 1u) >> i, 1);
++      if (i >= first) {
++         const unsigned m = 11 - (i - first);
++         const unsigned at = m > 6 ? 16u << m : m << 8;
++         unsigned x = 0, y = 0;
++         for (unsigned bit = 0; bit < 4; ++bit) {
++            x |= (at >> (9 + 2 * bit) & 1u) << bit;
++            y |= (at >> (8 + 2 * bit) & 1u) << bit;
++         }
++         out[i] = (struct ps5_tile_level){0, 1, x * (bytes == 8 ? 8 : 4), y * 4};
++         continue;
++      }
++      out[i] = (struct ps5_tile_level){size, (w + tile_width - 1) / tile_width, 0, 0};
++      size += (size_t)out[i].pitch * ((h + tile_height - 1) / tile_height) * PS5_TILE_BYTES;
++   }
++   return size;
++}
++
++static inline size_t
++ps5_tile_x(unsigned bytes, unsigned x)
++{
++   if (bytes == 8)
++      return ((size_t)(x >> 7) << 16) | (x & 1) << 3 | (x & 6) << 5 | (x & 8) << 6 |
++             (x & 16) << 7 | (x & 32) << 8 | (x & 64) << 9;
++   return ((size_t)(x >> 6) << 16) | (x & 3) << 6 | (x & 4) << 7 | (x & 8) << 8 |
++          (x & 16) << 9 | (x & 32) << 10;
++}
++
++/* The same for both sizes, inside one tile. */
++static inline size_t
++ps5_tile_y(unsigned y)
++{
++   return (y & 3) << 4 | (y & 4) << 6 | (y & 8) << 7 | (y & 16) << 8 | (y & 32) << 9;
++}
++
++static inline size_t
++ps5_tile_offset(unsigned bytes, const struct ps5_tile_level *level, unsigned x, unsigned y)
++{
++   x += level->x, y += level->y;
++   return level->offset + (((size_t)(y >> 6) * level->pitch) << 16) + ps5_tile_x(bytes, x) + ps5_tile_y(y);
++}
++
++/* Copies a rectangle into (or out of) a level. A 64 byte cache line holds 2x4
++ * (or 1x4) elements: full lines are written past the cache, so that nothing has
++ * to be flushed afterwards. Returns false if some lines still need it. The
++ * caller must follow with a store fence. */
++static inline bool
++ps5_tile_copy(unsigned bytes, const struct ps5_tile_level *level, uint8_t *tiled,
++              uint8_t *linear, size_t stride, unsigned x, unsigned y,
++              unsigned width, unsigned height, bool write)
++{
++   const unsigned step = bytes == 8 ? 2 : 1;
++   bool complete = true;
++
++   for (unsigned row = 0; row < height;) {
++      const bool lines = write && ((level->y + y + row) & 3) == 0 && height - row >= 4;
++      const unsigned rows = lines ? 4 : 1;
++      uint8_t *const flat = linear + row * stride;
++      uint8_t *const tiles = tiled + ps5_tile_offset(bytes, level, 0, y + row) - ps5_tile_x(bytes, level->x);
++      unsigned column = 0;
++
++      if (!lines && write)
++         complete = false;
++      while (column < width) {
++         const unsigned at = level->x + x + column;
++         uint8_t *const to = tiles + ps5_tile_x(bytes, at);
++         uint8_t *const from = flat + (size_t)column * bytes;
++         if (at % step || width - column < step) {
++            for (unsigned r = 0; r < rows; ++r) {
++               if (write)
++                  memcpy(to + r * 16, from + r * stride, 8);
++               else
++                  memcpy(from + r * stride, to + r * 16, 8);
++            }
++            complete = complete && !write;
++            ++column;
++            continue;
++         }
++         if (lines)
++            for (unsigned r = 0; r < 4; ++r)
++               _mm_stream_si128((__m128i *)(to + r * 16), _mm_loadu_si128((const __m128i *)(from + r * stride)));
++         else if (write)
++            _mm_store_si128((__m128i *)to, _mm_loadu_si128((const __m128i *)from));
++         else
++            _mm_storeu_si128((__m128i *)from, _mm_load_si128((const __m128i *)to));
++         column += step;
++      }
++      row += rows;
++   }
++   return complete || !write;
++}
++#endif
+diff --git a/src/platform/ps5_fast.h b/src/platform/ps5_fast.h
+index 12dc415..bcae827 100644
+--- a/src/platform/ps5_fast.h
++++ b/src/platform/ps5_fast.h
+@@ -32,9 +32,14 @@ enum {
+     PS5_FAST_COHERENT = 128,
+     /* Draws that share one submission and the same state set it once. */
+     PS5_FAST_GROUP = 256,
++    /* Offer compressed textures to Mesa instead of letting it unpack them to
++     * RGBA8. Takes effect with the next context. */
++    PS5_FAST_BC = 512,
++    /* Off: new compressed textures get the linear layout. */
++    PS5_FAST_BC_LINEAR = 1024,
+ };
+ #ifndef PS5_FAST_DEFAULT
+-#define PS5_FAST_DEFAULT (63u | PS5_FAST_GROUP)
++#define PS5_FAST_DEFAULT (63u | PS5_FAST_GROUP | PS5_FAST_BC)
+ #endif
+ extern unsigned ps5_fast;       /* the bits above */
+ extern unsigned ps5_fast_clwb;  /* 1 if chosen and the CPU has it */
+-- 
+2.98.0
+
