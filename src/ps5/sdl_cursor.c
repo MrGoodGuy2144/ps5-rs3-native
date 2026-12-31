@@ -41,7 +41,7 @@ struct linux_sdl_surface *ps5_SDL_CreateRGBSurfaceFrom(void *pixels, int width, 
     struct linux_sdl_surface *s = calloc(1, sizeof(*s));
     struct linux_sdl_pixel_format *f = calloc(1, sizeof(*f));
     if (!s || !f) { free(s); free(f); return NULL; }
-    *f = (struct linux_sdl_pixel_format){.format = formats[i].name, .BitsPerPixel = (uint8_t)(depth == 32 && !a ? 24 : depth), .BytesPerPixel = (uint8_t)(depth / 8),
+    *f = (struct linux_sdl_pixel_format){.format = formats[i].name, .BitsPerPixel = (uint8_t)depth, .BytesPerPixel = (uint8_t)(depth / 8),
         .Rmask = r, .Gmask = g, .Bmask = b, .Amask = a, .Rloss = loss_of(r), .Gloss = loss_of(g), .Bloss = loss_of(b), .Aloss = loss_of(a),
         .Rshift = shift_of(r), .Gshift = shift_of(g), .Bshift = shift_of(b), .Ashift = shift_of(a), .refcount = 1};
     *s = (struct linux_sdl_surface){.flags = LINUX_SDL_PREALLOC, .format = f, .w = width, .h = height, .pitch = pitch,

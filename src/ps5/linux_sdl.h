@@ -10,7 +10,7 @@ enum { LINUX_SDL_INIT_TIMER = 1, LINUX_SDL_INIT_AUDIO = 0x10, LINUX_SDL_INIT_VID
 
 enum { LINUX_SDL_QUIT = 0x100, LINUX_SDL_WINDOWEVENT = 0x200, LINUX_SDL_SYSWMEVENT = 0x201, LINUX_SDL_KEYDOWN = 0x300, LINUX_SDL_KEYUP,
        LINUX_SDL_TEXTEDITING, LINUX_SDL_TEXTINPUT, LINUX_SDL_MOUSEMOTION = 0x400, LINUX_SDL_MOUSEBUTTONDOWN, LINUX_SDL_MOUSEBUTTONUP,
-       LINUX_SDL_MOUSEWHEEL, LINUX_SDL_JOYAXISMOTION = 0x600, LINUX_SDL_JOYDEVICEREMOVED = 0x606 };
+       LINUX_SDL_MOUSEWHEEL, LINUX_SDL_JOYAXISMOTION = 0x600, LINUX_SDL_JOYDEVICEREMOVED = 0x606, LINUX_SDL_AUDIODEVICEADDED = 0x1100 };
 
 enum { LINUX_SDL_WINDOWEVENT_SHOWN = 1, LINUX_SDL_WINDOWEVENT_HIDDEN, LINUX_SDL_WINDOWEVENT_EXPOSED, LINUX_SDL_WINDOWEVENT_MOVED,
        LINUX_SDL_WINDOWEVENT_RESIZED, LINUX_SDL_WINDOWEVENT_SIZE_CHANGED, LINUX_SDL_WINDOWEVENT_MINIMIZED, LINUX_SDL_WINDOWEVENT_MAXIMIZED,
@@ -35,6 +35,7 @@ struct linux_sdl_text_event { uint32_t type, timestamp, windowID; char text[32];
 struct linux_sdl_motion_event { uint32_t type, timestamp, windowID, which, state; int32_t x, y, xrel, yrel; };
 struct linux_sdl_button_event { uint32_t type, timestamp, windowID, which; uint8_t button, state, clicks, padding; int32_t x, y; };
 struct linux_sdl_wheel_event { uint32_t type, timestamp, windowID, which; int32_t x, y; uint32_t direction; };
+struct linux_sdl_audio_device_event { uint32_t type, timestamp, which; uint8_t iscapture, padding[3]; };
 union linux_sdl_event
 {
     uint32_t type;
@@ -45,6 +46,7 @@ union linux_sdl_event
     struct linux_sdl_motion_event motion;
     struct linux_sdl_button_event button;
     struct linux_sdl_wheel_event wheel;
+    struct linux_sdl_audio_device_event adevice;
     uint64_t padding[7];
 };
 typedef int (*linux_sdl_event_filter)(void *userdata, union linux_sdl_event *event);

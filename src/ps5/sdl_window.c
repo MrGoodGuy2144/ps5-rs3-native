@@ -57,17 +57,25 @@ static uint32_t with_implied(uint32_t flags)
     return flags;
 }
 
+void ps5_SDL_StartTextInput(void);
 int ps5_SDL_InitSubSystem(uint32_t flags)
 {
     static const uint32_t known = LINUX_SDL_INIT_TIMER | LINUX_SDL_INIT_AUDIO | LINUX_SDL_INIT_VIDEO | LINUX_SDL_INIT_JOYSTICK |
                                   LINUX_SDL_INIT_GAMECONTROLLER | LINUX_SDL_INIT_EVENTS | LINUX_SDL_INIT_SENSOR;
     if (flags & LINUX_SDL_INIT_HAPTIC) return sdl_refuse("SDL_Init: force feedback refused");
     flags = with_implied(flags & known);
-    for (int bit = 0; bit < 16; bit++)
+    for (int bit = 15; bit >= 0; bit--)      /* events (bit 14) before video (bit 5) */
     {
         if (!(flags >> bit & 1) || users[bit]++) continue;
         if (1u << bit == LINUX_SDL_INIT_EVENTS) sdl_events_reset();
-        if (1u << bit == LINUX_SDL_INIT_VIDEO) sdl_input_start();
+        if (1u << bit == LINUX_SDL_INIT_AUDIO)
+        {   /* the one output, device 0 */
+            union linux_sdl_event e = {.adevice = {.type = LINUX_SDL_AUDIODEVICEADDED}};
+            sdl_push(&e);
+        }
+        if (1u << bit != LINUX_SDL_INIT_VIDEO) continue;
+        ps5_SDL_StartTextInput();      /* SDL does this on systems without an on-screen keyboard of its own */
+        sdl_input_start();
     }
     return 0;
 }
@@ -186,6 +194,7 @@ void ps5_SDL_SetWindowMinimumSize(window_t *w, int width, int height)
     w->min_w = width;
     w->min_h = height;
     if (width > w->w || height > w->h) con_log("sdl: window %u is smaller than its minimum %dx%d", w->id, width, height);
+    sdl_window_event(w, LINUX_SDL_WINDOWEVENT_SIZE_CHANGED, w->w, w->h);   /* as SDL does, although nothing changed */
 }
 int ps5_SDL_SetWindowFullscreen(window_t *w, uint32_t flags)
 {
