@@ -3,7 +3,8 @@
  * classes come from musl's tables. */
 #include "files_internal.h"
 
-/* glibc accepts surrogates nowhere and nothing above 0x10ffff in C.UTF-8. */
+/* As glibc, except that it also takes the old 5 and 6 byte forms and numbers above
+ * 0x10ffff, which are no characters; here they are errors. 0 = more bytes needed. */
 int utf8_decode(uint32_t* wc, const unsigned char* s, size_t n) {
   if (!n) return 0;
   uint32_t c = s[0];
@@ -15,8 +16,8 @@ int utf8_decode(uint32_t* wc, const unsigned char* s, size_t n) {
     if ((size_t)i >= n) return 0;
     if ((s[i] & 0xc0) != 0x80) return -1;
     c = c << 6 | (s[i] & 0x3f);
-    if (i == 1 && ((len == 3 && (c < 0x20 || (c >= 0x360 && c < 0x380))) || (len == 4 && (c < 0x10 || c >= 0x110)))) return -1;
   }
+  if ((len == 3 && (c < 0x800 || (c >= 0xd800 && c < 0xe000))) || (len == 4 && (c < 0x10000 || c >= 0x110000))) return -1;
   *wc = c;
   return len;
 }
@@ -61,6 +62,7 @@ size_t ps5_mbrtowc(int32_t* restrict out, const char* restrict s, size_t n, void
 size_t ps5_wcrtomb(char* restrict s, int32_t wc, void* restrict st) {
   if (st) *(linux_mbstate*)st = (linux_mbstate){0};
   if (!s) return 1;
+  if (!files_is_utf8() && (uint32_t)wc >> 7 == 0xe0000 >> 7) return 0; /* glibc drops Unicode's "tag" characters */
   int n = files_is_utf8() ? utf8_encode((unsigned char*)s, (uint32_t)wc) : (uint32_t)wc < 128 ? (*s = (char)wc, 1) : 0;
   if (!n) { g_errno = LINUX_EILSEQ; return (size_t)-1; }
   return (size_t)n;
@@ -92,6 +94,7 @@ size_t ps5_wcsnrtombs(char* restrict d, const int32_t** restrict src, size_t nwc
   char b[8];
   (void)st;
   for (; nwc; --nwc, ++s) {
+    if (d && made == len) break; /* full: the next character is not looked at */
     size_t n = ps5_wcrtomb(b, *s, NULL);
     if (n == (size_t)-1) { if (d) *src = s; return n; }
     if (d) {
@@ -119,7 +122,7 @@ static const unsigned char punct_table[] = {
 static int in_table(const unsigned char* t, uint32_t c) { return c < 0x20000 && (t[t[c >> 8] * 32 + ((c & 255) >> 3)] >> (c & 7) & 1); }
 static int is_alpha(uint32_t c) { return in_table(alpha_table, c) || (c >= 0x20000 && c < 0x2fffe); }
 static int is_space(uint32_t c) {
-  return c == ' ' || c - 9 < 5 || c == 0x85 || c == 0x1680 || (c - 0x2000 < 11 && c != 0x2007) || c - 0x2028 < 2 || c == 0x205f || c == 0x3000;
+  return c == ' ' || c - 9 < 5 || c == 0x1680 || (c - 0x2000 < 11 && c != 0x2007) || c - 0x2028 < 2 || c == 0x205f || c == 0x3000;
 }
 static int is_cntrl(uint32_t c) { return c < 32 || c - 0x7f < 33 || c - 0x2028 < 2; }
 static int is_print(uint32_t c) {
@@ -157,7 +160,7 @@ static uint32_t ascii_or(uint32_t c, void* l, int dir) {
   return files_locale_is_utf8(l) ? casemap(c, dir) : c;
 }
 uint32_t ps5___towlower_l(uint32_t c, void* l) { return ascii_or(c, l, 0); }
-uint32_t ps5___towupper_l(uint32_t c, void* l) { return ascii_or(c, l, 1); }
+uint32_t ps5___towupper_l(uint32_t c, void* l) { return c == 0xdf ? c /* no single capital in glibc */ : ascii_or(c, l, 1); }
 
 /* wctype_t: 1 + position in this list */
 uint64_t ps5___wctype_l(const char* name, void* l) {
@@ -171,11 +174,11 @@ int ps5___iswctype_l(uint32_t c, uint64_t type, void* l) {
   switch (type) {
     case 1: return c - '0' < 10 || is_alpha(c);
     case 2: return is_alpha(c);
-    case 3: return c == 9 || (is_space(c) && c != 0x85 && c - 9 >= 5 && c - 0x2028 >= 2);
+    case 3: return c == 9 || (is_space(c) && c - 9 >= 5 && c - 0x2028 >= 2);
     case 4: return is_cntrl(c);
     case 5: return c - '0' < 10;
     case 6: return !is_space(c) && is_print(c);
-    case 7: return casemap(c, 1) != c;
+    case 7: return casemap(c, 1) != c || c == 0xaa || c == 0xba;
     case 8: return is_print(c);
     case 9: return in_table(punct_table, c);
     case 10: return is_space(c);

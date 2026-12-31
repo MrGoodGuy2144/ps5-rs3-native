@@ -170,7 +170,7 @@ static void rand_seed(unsigned seed) {
     x = (int32_t)(y < 0 ? y + 2147483647 : y);
     rand_state[i] = (uint32_t)x;
   }
-  rand_at = 0;
+  rand_at = 3;
   for (int i = 0; i < 310; ++i) rand_next();
 }
 void ps5_srand(unsigned seed) { pthread_mutex_lock(&rand_lock); rand_seed(seed); pthread_mutex_unlock(&rand_lock); }

@@ -45,11 +45,45 @@ static long double m_fmodl(long double, long double);
 #pragma clang diagnostic pop
 
 /* ---- strtod family ---- */
+/* "inf" and "nan" are no overflow. */
+static int is_word(const char* s) {
+  while (c_isspace(*s)) ++s;
+  if (*s == '+' || *s == '-') ++s;
+  return !c_isdigit(*s) && *s != '.';
+}
+/* A digit other than 0 before the exponent: a result of zero is an underflow. */
+static int has_digit(const char* s) {
+  while (c_isspace(*s)) ++s;
+  if (*s == '+' || *s == '-') ++s;
+  const int hex = s[0] == '0' && c_lower(s[1]) == 'x';
+  if (hex) s += 2;
+  for (;; ++s) {
+    if (*s == '0' || *s == '.') continue;
+    return c_isdigit(*s) || (hex && (unsigned)c_lower(*s) - 'a' < 6);
+  }
+}
+/* precision 0 float, 1 double, 2 long double; the result is already rounded for it.
+ * errno as in glibc: ERANGE when too large, or when a subnormal result (or zero) is not exact. */
 static long double to_float(const char* s, char** end, int precision) {
+  static const long double smallest[] = {FLT_MIN, DBL_MIN, LDBL_MIN};
+  const int saved = errno;
   FILE f = {.rpos = (const unsigned char*)s};
   shlim(&f, 0);
   long double y = m_floatscan(&f, precision, 1);
   if (end) *end = (char*)s + shcnt(&f);
+  int range = errno == ERANGE && saved != ERANGE;
+  if (!shcnt(&f)) range = 0;
+  else if (precision < 2) {
+    const long double narrow = precision ? (long double)(double)y : (long double)(float)y;
+    if (!isfinite(narrow) || fabsl(narrow) < smallest[precision]) {
+      f = (FILE){.rpos = (const unsigned char*)s}; /* again with 64 bits: was anything lost? */
+      shlim(&f, 0);
+      const long double whole = m_floatscan(&f, 2, 1);
+      range = !is_word(s) && (whole != narrow || !isfinite(whole) || (whole == 0 && has_digit(s)));
+    } else range = 0;
+  }
+  errno = range ? ERANGE : saved;
+  if (y == 0) { while (c_isspace(*s)) ++s; if (*s == '-' && shcnt(&f)) y = -0.0L; } /* musl forgets it for tiny hexadecimal numbers */
   return y;
 }
 float ps5_strtof(const char* restrict s, char** restrict end) { return (float)to_float(s, end, 0); }
@@ -63,7 +97,9 @@ static uint64_t to_int(const char* s, char** end, int base, uint64_t limit) {
   FILE f = {.rpos = (const unsigned char*)s};
   if (base < 0 || base == 1 || base > 36) { errno = LINUX_EINVAL; return 0; } /* glibc leaves *end alone */
   shlim(&f, 0);
+  const int saved = errno;
   uint64_t y = m_intscan(&f, (unsigned)base, 1, limit);
+  if (!shcnt(&f)) errno = saved; /* no number: glibc reports it only through *end */
   if (end) *end = (char*)s + shcnt(&f);
   return y;
 }
@@ -115,6 +151,7 @@ static const unsigned char* read_set(const unsigned char* p, unsigned char set[2
 int files_vsscanf(const char* s, const char* fmt, va_list ap) {
   FILE src = {.rpos = (const unsigned char*)s, .rend = (const unsigned char*)s + ps5_strlen(s)}, *f = &src;
   int matches = 0, positional = 0;
+  const int saved = errno;
   unsigned char set[257];
   for (const unsigned char* p = (const unsigned char*)fmt; *p; ++p) {
     if (c_isspace(*p)) { while (c_isspace(p[1])) ++p; skip_space(f); continue; }
@@ -144,7 +181,7 @@ int files_vsscanf(const char* s, const char* fmt, va_list ap) {
     }
     int t = *p;
     if (t == 'C' || t == 'S') { t |= 32; size = SIZE_l; }
-    if (!t || !ps5_strchr("diouxXaAeEfFgGsc[pn", t)) goto input_fail; /* unknown conversion */
+    if (!t || !ps5_strchr("diouxXaAeEfFgGsc[pn", t)) return matches; /* unknown conversion */
     if (!skip && !positional) dest = va_arg(ap, void*);
     const ptrdiff_t so_far = (const char*)f->rpos - s;
     if (t == 'n') { store_int(dest, size, (uint64_t)so_far); continue; }
@@ -188,6 +225,7 @@ int files_vsscanf(const char* s, const char* fmt, va_list ap) {
         if (zero) *w = 0;
       }
       if (alloc) *(void**)dest = out;
+      if (t == 'c' && n < (size_t)width) goto input_fail; /* the text ended too early */
       ++matches;
       continue;
     }
@@ -198,7 +236,7 @@ int files_vsscanf(const char* s, const char* fmt, va_list ap) {
     }
     if (ps5_strchr("aAeEfFgG", t)) {
       long double y = m_floatscan(f, size == SIZE_l || size == SIZE_ll ? 1 : size == SIZE_L ? 2 : 0, 0);
-      if (!shcnt(f)) return matches;
+      if (!shcnt(f)) { errno = saved; return matches; }
       if (dest) {
         if (size == SIZE_L) *(long double*)dest = y;
         else if (size == SIZE_l || size == SIZE_ll) *(double*)dest = (double)y;
@@ -208,7 +246,7 @@ int files_vsscanf(const char* s, const char* fmt, va_list ap) {
       const unsigned base = t == 'd' || t == 'u' ? 10 : t == 'i' ? 0 : t == 'o' ? 8 : 16;
       const int is_signed = t == 'd' || t == 'i';
       uint64_t x = m_intscan(f, base, 0, is_signed ? 0ull + LLONG_MIN : ULLONG_MAX); /* like strtol: too big gives the limit */
-      if (!shcnt(f)) return matches;
+      if (!shcnt(f)) { errno = saved; return matches; }
       if (t == 'p') { if (dest) *(uint64_t*)dest = x; }
       else store_int(dest, size, x);
     }

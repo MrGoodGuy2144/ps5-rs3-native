@@ -2,10 +2,10 @@
 /* strftime with glibc's flags and widths, C locale. */
 #include "files_internal.h"
 
-__attribute__((weak)) int64_t ps5_mktime(struct linux_tm* tm); /* threads area, like localtime() */
 static int64_t seconds(const struct linux_tm* tm) {
   struct linux_tm t = *tm;
-  if (ps5_mktime) return ps5_mktime(&t);
+  int64_t (*mk)(struct linux_tm*) = (int64_t (*)(struct linux_tm*))core_import("mktime"); /* threads area */
+  if (mk) return mk(&t);
   int64_t y = tm->tm_year + 1899ll; /* whole years before this one; without a time zone */
   return ((y - 1969) * 365 + y / 4 - y / 100 + y / 400 - 477 + tm->tm_yday) * 86400 + tm->tm_hour * 3600 + tm->tm_min * 60 + tm->tm_sec - tm->tm_gmtoff;
 }
@@ -27,6 +27,11 @@ static int iso_week(const struct linux_tm* tm, int64_t* year) {
 struct out { char* s; size_t n, at; };
 static void add(struct out* o, char c) { if (o->at < o->n) o->s[o->at] = c; ++o->at; }
 
+/* Text with a width: spaces, or zeros with the flag 0. */
+static void padded(struct out* o, const char* s, size_t len, size_t width, char pad, int up) {
+  for (size_t i = len; i < width; ++i) add(o, pad == '0' ? '0' : ' ');
+  for (; len--; ++s) add(o, up && (unsigned)*s - 'a' < 26 ? (char)(*s - 32) : *s);
+}
 static void format(struct out* o, const char* f, const struct linux_tm* tm, void* loc, int upper) {
   for (; *f; ++f) {
     if (*f != '%') { add(o, *f); continue; }
@@ -36,13 +41,16 @@ static void format(struct out* o, const char* f, const struct linux_tm* tm, void
     size_t width = 0;
     int has_width = 0;
     for (;; ++f) {
-      if (*f == '_' || *f == '-' || *f == '0' || *f == '+') pad = *f;
+      if (*f == '_' || *f == '-' || *f == '0') pad = *f;
       else if (*f == '^') up = 1;
       else if (*f == '#') swap = 1;
       else break;
     }
     for (; c_isdigit(*f); ++f) { has_width = 1; if (width < 100000) width = width * 10 + (size_t)(*f - '0'); }
-    if (*f == 'E' || *f == 'O') ++f;
+    if (*f == 'E' || *f == 'O') { /* no effect in these locales, but only some letters may have it */
+      const char* wrong = *f++ == 'E' ? "aAbBdDeFgGhHIjklmMSUVwW" : "aAcDFxXY";
+      if (*f && ps5_strchr(wrong, *f)) { padded(o, start, (size_t)(f + 1 - start), width, pad, up); continue; }
+    }
     const char *text = NULL, *sub = NULL;
     int64_t v = 0, year;
     int digits = 0, space = 0, negative_ok = 0; /* digits: a number with this width */
@@ -68,7 +76,7 @@ static void format(struct out* o, const char* f, const struct linux_tm* tm, void
       case 'F': sub = "%Y-%m-%d"; break;
       case 'R': sub = "%H:%M"; break;
       case 'T': sub = "%H:%M:%S"; break;
-      case 'C': v = (tm->tm_year + 1900ll) / 100 - ((tm->tm_year + 1900ll) % 100 < 0); digits = 2; negative_ok = 1; break;
+      case 'C': v = (tm->tm_year + 1900ll) / 100 - ((tm->tm_year + 1900ll) % 100 < 0); digits = 1; negative_ok = 1; break;
       case 'y': v = ((tm->tm_year % 100) + 100) % 100; digits = 2; break;
       case 'Y': v = tm->tm_year + 1900ll; digits = 1; negative_ok = 1; break;
       case 'G': iso_week(tm, &year); v = year; digits = 1; negative_ok = 1; break;
@@ -88,28 +96,32 @@ static void format(struct out* o, const char* f, const struct linux_tm* tm, void
       case 'w': v = tm->tm_wday; digits = 1; break;
       case 'U': v = (tm->tm_yday - tm->tm_wday + 7) / 7; digits = 2; break;
       case 'W': v = (tm->tm_yday - (tm->tm_wday + 6) % 7 + 7) / 7; digits = 2; break;
-      case 's': v = seconds(tm); digits = 1; negative_ok = 1; break;
+      case 's': { /* padded with spaces; the sign counts as a digit */
+        char b[24];
+        size_t n = (size_t)ps5_snprintf(b, sizeof b, "%lld", (long long)seconds(tm));
+        padded(o, b, n, width, pad, 0);
+        continue;
+      }
       case 'z': {
         if (tm->tm_isdst < 0) continue;
         int64_t m = tm->tm_gmtoff / 60;
-        add(o, tm->tm_gmtoff < 0 ? '-' : '+');
+        padded(o, tm->tm_gmtoff < 0 ? "-" : "+", 1, width, pad, 0); /* the width goes to the sign and to the number */
         if (m < 0) m = -m;
         v = m / 60 * 100 + m % 60;
         digits = 4;
-        if (width) --width;
         break;
       }
       default: /* not known: copied as it is */
         if (!*f) --f;
-        for (; start <= f; ++start) add(o, *start);
+        padded(o, start, (size_t)(f + 1 - start), width, pad, up);
         continue;
     }
     if (digits) {
       char b[32];
       int minus = v < 0 && negative_ok;
       int n = ps5_snprintf(b, sizeof b, "%llu", minus ? 0ull - (uint64_t)v : (unsigned long long)v);
-      size_t len = (size_t)(n + minus), want = pad == '-' ? 0 : has_width && width > (size_t)digits ? width : (size_t)digits;
-      char fill = pad == '_' || (space && pad != '0' && pad != '+') ? ' ' : '0';
+      size_t len = (size_t)(n + minus), want = pad == '-' ? width : has_width && width > (size_t)digits ? width : (size_t)digits;
+      char fill = pad == '_' || pad == '-' || (space && pad != '0') ? ' ' : '0';
       if (minus && fill == '0') add(o, '-');
       for (size_t i = len; i < want; ++i) add(o, fill);
       if (minus && fill == ' ') add(o, '-');
@@ -122,14 +134,14 @@ static void format(struct out* o, const char* f, const struct linux_tm* tm, void
       format(&count, sub, tm, loc, up);
       len = count.at;
     } else len = ps5_strlen(text);
-    if (pad != '-') for (size_t i = len; i < width; ++i) add(o, pad == '0' || pad == '+' ? '0' : ' ');
+    for (size_t i = len; i < width; ++i) add(o, pad == '0' ? '0' : ' ');
     if (sub) { format(o, sub, tm, loc, up); continue; }
     (void)from;
     int low = swap && (*f == 'p' || *f == 'Z');
     for (; *text; ++text) {
       char c = *text;
       if (low) c = (char)c_lower(c);
-      else if (up && (unsigned)c - 'a' < 26) c = (char)(c - 32);
+      else if (up && *f != 'P' && (unsigned)c - 'a' < 26) c = (char)(c - 32);
       add(o, c);
     }
   }

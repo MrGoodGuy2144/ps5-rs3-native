@@ -78,7 +78,7 @@ static const unsigned char states[]['z'-'A'+1] = {
 		S('s') = PTR, S('S') = PTR, S('p') = UIPTR, S('n') = PTR,
 		S('m') = NOARG,
 		S('l') = LPRE, S('h') = HPRE, S('L') = BIGLPRE,
-		S('z') = ZTPRE, S('j') = JPRE, S('t') = ZTPRE,
+		S('z') = ZTPRE, S('j') = JPRE, S('t') = ZTPRE, S('q') = LLPRE,
 	}, { /* 1: l-prefixed */
 		S('d') = LONG, S('i') = LONG,
 		S('o') = ULONG, S('u') = ULONG, S('x') = ULONG, S('X') = ULONG,
@@ -496,7 +496,7 @@ static int printf_core(struct sink *f, const char *fmt, va_list *ap, union arg *
 	char buf[sizeof(uintmax_t)*3];
 	const char *prefix;
 	int t, pl;
-	wchar_t wc[2], *ws;
+	int32_t wc[2], *ws; /* the console's wchar_t has 16 bits */
 	char mb[4], unknown[32];
 
 	for (;;) {

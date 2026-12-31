@@ -162,9 +162,9 @@ size_t ps5___ctype_get_mb_cur_max(void) { return files_is_utf8() ? 6 : 1; }
 #define FORMATS(X) X("AM") X("PM") X("%a %b %e %H:%M:%S %Y") X("%m/%d/%y") X("%H:%M:%S") X("%I:%M:%S %p")
 char* ps5___nl_langinfo_l(int item, struct linux_locale* l) {
 #define NARROW(s) s,
-#define WIDE(s) L##s,
+#define WIDE(s) U##s, /* the console's wchar_t has 16 bits */
   static const char* const time[] = {DAYS(NARROW) MONTHS(NARROW) FORMATS(NARROW) "", "", "", "", "", ""}; /* then the ERA items */
-  static const wchar_t* const wide[] = {DAYS(WIDE) MONTHS(WIDE) FORMATS(WIDE)};
+  static const uint_least32_t* const wide[] = {DAYS(WIDE) MONTHS(WIDE) FORMATS(WIDE)};
   static const char* const messages[] = {"^[yY]", "^[nN]", "", ""};
   if (l == GLOBAL_HANDLE) l = &global;
   unsigned i = item & 0xffff;
@@ -182,7 +182,7 @@ char* ps5___nl_langinfo_l(int item, struct linux_locale* l) {
     case 4: /* the numbers are "not specified"; 15 is CRNCYSTR */
       if (i >= 7 && i <= 14) return (char*)"\377";
       if (i == 15) return (char*)"-";
-      if (i >= 22 && i <= 27) return (char*)"\377";
+      if (i >= 16 && i <= 21) return (char*)"\377";
       break;
     case 5: if (i < 4) return (char*)messages[i]; break;
   }
