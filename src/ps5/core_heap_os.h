@@ -53,7 +53,7 @@ void _mi_prim_process_info(mi_process_info_t* p) { (void)p; }
 void _mi_prim_out_stderr(const char* msg) { core_log("heap: %s", msg); }
 int _mi_prim_getenv(const char* name, char* result, size_t size) { (void)name; (void)result; (void)size; return 0; }
 bool _mi_prim_env_visit(mi_env_visit_fun* visit, void* arg) { (void)visit; (void)arg; return true; } /* no settings from outside */
-bool _mi_prim_random_buf(void* buf, size_t n) { arc4random_buf(buf, n); return true; }
+bool _mi_prim_random_buf(void* buf, size_t n) { core_random(buf, n); return true; }
 /* guest_thread_leave() calls core_heap_thread_done(), so no thread hooks are needed. */
 void _mi_prim_thread_init_auto_done(void) {}
 void _mi_prim_thread_done_auto_done(void) {}

@@ -255,8 +255,24 @@ fi
 # (-L: libc++abi names libpthread by itself)
 link_inputs+=("-L$sdk_root/target/lib" --start-group "$sdk_root"/target/lib/{libc++,libc++abi,libunwind}.a \
     "$("$target_compiler" --print-resource-dir)/lib/linux/libclang_rt.builtins-x86_64.a" --end-group)
+# Stubs for system libraries that the SDK has none for: tooling/stubs/<library>_stub.c
+stub_libraries=()
+stub_options=()
+for source in "$root"/tooling/stubs/*_stub.c; do
+    name=$(basename "$source" _stub.c)
+    object="$build/obj/stubs/$name.o"
+    stub="$build/stubs/$name.so"
+    mkdir -p "${object%/*}" "${stub%/*}"
+    ninja_inputs=("$source" "$root/tooling/prospero-clang18" "$target_compiler")
+    ninja_edge CC "$object" env PS5_PAYLOAD_SDK="$sdk_root" PS5_CLANG="$target_compiler" USE_CCACHE=0 \
+        sh "$root/tooling/prospero-clang18" -std=gnu11 -fPIC -MD -MF "$object.d" -c "$source" -o "$object"
+    ninja_inputs=("$object" "$sdk_root/bin/prospero-lld")
+    ninja_edge LINK "$stub" "$sdk_root/bin/prospero-lld" --shared -soname "$name.prx" -o "$stub" "$object"
+    stub_libraries+=("$stub")
+    stub_options+=(--stub "$stub")
+done
 ninja_inputs=("$native/ps5-pie.ld" "$native/app-symbols.map" "$sdk_root/bin/prospero-lld")
-for input in "${link_inputs[@]}" "$sdk_root"/target/lib/*.so; do
+for input in "${link_inputs[@]}" "${stub_libraries[@]}" "$sdk_root"/target/lib/*.so; do
     [[ $input == -* ]] || ninja_inputs+=("$input")
 done
 if [[ -n ${pacbrew_root:-} ]]; then
@@ -268,10 +284,10 @@ fi
 ninja_edge LINK "$build/llvm-pie.elf" "$sdk_root/bin/prospero-lld" --error-limit=0 -T "$native/ps5-pie.ld" --eh-frame-hdr \
     "${wrap_options[@]}" --version-script "$native/app-symbols.map" \
     -e _start -o "$build/llvm-pie.elf" "${link_inputs[@]}" \
-    --as-needed "$sdk_root"/target/lib/*.so
-ninja_inputs=("$build/llvm-pie.elf" "$tool" "$sdk_root"/target/lib/*.so)
+    --as-needed "${stub_libraries[@]}" "$sdk_root"/target/lib/*.so
+ninja_inputs=("$build/llvm-pie.elf" "$tool" "${stub_libraries[@]}" "$sdk_root"/target/lib/*.so)
 ninja_edge CONVERT "$build/eboot.elf" "$tool" link --in "$build/llvm-pie.elf" --out "$build/eboot.elf" \
-    --stub-dir "$sdk_root/target/lib" --module-sdk "$module_sdk" \
+    "${stub_options[@]}" --stub-dir "$sdk_root/target/lib" --module-sdk "$module_sdk" \
     --companion-sdk "$companion_sdk" --file-name eboot.elf
 ninja_run
 

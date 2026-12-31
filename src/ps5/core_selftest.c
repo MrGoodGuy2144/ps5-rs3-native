@@ -60,6 +60,14 @@ int core_selftest(void) {
   }
   core_log("  5 rounds of %d threads: %llu ms", THREADS, (unsigned long long)(ns() - a) / 1000000);
 
+  static uint8_t r1[300], r2[300]; /* more than one request each; every byte value should be spread out */
+  core_random(r1, sizeof r1);
+  core_random(r2, sizeof r2);
+  int same = 0, used[256] = {0}, kinds = 0;
+  for (size_t i = 0; i < sizeof r1; ++i) { same += r1[i] == r2[i]; if (!used[r1[i]]++) ++kinds; }
+  core_log("  random bytes: %d of 300 equal in two tries, %d different values", same, kinds);
+  CHECK(same < 20 && kinds > 120);
+
   CHECK(!guest_thread_enter_slow(0)); /* this thread, for the heap */
   a = ns();
   for (int i = 0; i < 1000000; ++i) { void* volatile p = ps5_malloc(64); ps5_free(p); }

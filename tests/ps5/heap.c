@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* The program's heap on the PC, with "direct memory" that is full of old contents.
- * sources: src/ps5/core_heap.c -Ithird_party/mimalloc/include */
+ * sources: src/ps5/core_heap.c src/ps5/core_random.c -Ithird_party/mimalloc/include */
 #define _GNU_SOURCE
 #include <malloc.h>
 #include <pthread.h>
@@ -15,6 +15,7 @@
 _Thread_local struct guest_thread test_guest_thread;
 static int maps, unmaps, bad;
 void core_log(const char* f, ...) { if (getenv("SHOW")) { va_list a; va_start(a, f); vprintf(f, a); puts(""); va_end(a); } }
+_Noreturn void core_die(const char* f, ...) { puts(f); exit(1); }
 void* core_direct_map(size_t n, size_t align, const char* what) {
   (void)what;
   __atomic_add_fetch(&maps, 1, __ATOMIC_RELAXED);
