@@ -3,6 +3,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include "core_internal.h"
+#include "files.h"
 #include "loader.h"
 
 struct handler { struct handler* next; void (*fn)(void*); void* arg; void* dso; };
@@ -64,6 +65,7 @@ void core_exit_reset(void) {
   pthread_mutex_lock(&g_lock);
   g_list = NULL;
   pthread_mutex_unlock(&g_lock);
+  files_reset();
 }
 
 /* No fork here, so its handlers never run. */
@@ -73,6 +75,7 @@ void core_run_exit_handlers(void) {
   core_run_thread_exit(guest_self()); /* of the thread that calls exit, as on Linux */
   ps5___cxa_finalize(NULL);
   for (int i = 0; i < g_nimages; ++i) image_run_fini(&g_images[i]);
+  files_flush_all(); /* what printf and fwrite still hold */
 }
 
 _Noreturn void ps5_exit(int status) {
