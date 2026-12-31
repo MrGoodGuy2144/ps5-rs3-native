@@ -493,7 +493,7 @@ struct guest_file* ps5_fopen64(const char* restrict path, const char* restrict m
   if (fd < 0) return NULL;
   struct guest_file* g = make(fd, flags);
   if (!g) ps5_close(fd);
-  else if (g->append && g->can_read) ps5_lseek64(fd, 0, SEEK_END); /* glibc starts "a+" at the end */
+  else if (g->append && !g->can_read) ps5_lseek64(fd, 0, SEEK_END); /* like glibc; "a+" reads from the start */
   return g;
 }
 struct guest_file* ps5_fopen(const char* restrict path, const char* restrict mode) { return ps5_fopen64(path, mode); }
@@ -519,7 +519,7 @@ int ps5_fclose(struct guest_file* g) {
     pthread_mutex_unlock(&all_lock);
   }
   lock(g);
-  int r = sync_file(g) || ((g->f.flags & LINUX_IO_ERR) && g->writing) ? LINUX_EOF : 0;
+  int r = sync_file(g) ? LINUX_EOF : 0;
   if (g->f.fileno >= 0 && ps5_close(g->f.fileno)) r = LINUX_EOF;
   g->f.fileno = -1;
   free_all(g);

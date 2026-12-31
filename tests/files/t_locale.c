@@ -158,7 +158,7 @@ static void times(void) {
     if (strchr(f, '#') && strchr(f, 'E')) continue; /* %#Eb, not a format: glibc prints it in capitals */
     size_t x = strftime(a, lim, f, &tm), y = ps5_strftime(b, lim, f, &tm);
     CHECK(x == y && (!x || !strcmp(a, b)), "strftime \"%s\" year %d lim %zu: %zu \"%s\", ours %zu \"%s\"", f, tm.tm_year + 1900, lim, x, x ? a : "", y, y ? b : "");
-    if (i % 10 || strstr(f, "#")) continue; /* glibc's wide version treats # differently */
+    if (i % 10 || strstr(f, "#") || (strstr(f, "Z") && strstr(f, "-"))) continue; /* glibc's wide version differs from its narrow one here */
     mbstowcs(wf, f, 40);
     x = wcsftime(wa, lim, wf, &tm); y = ps5___wcsftime_l(wb, lim, wf, &tm, (void*)-1);
     CHECK(x == y && (!x || !wcscmp(wa, wb)), "wcsftime \"%s\" year %d lim %zu: %zu \"%ls\", ours %zu \"%ls\"", f, tm.tm_year + 1900, lim, x, x ? wa : L"", y, y ? wb : L"");
