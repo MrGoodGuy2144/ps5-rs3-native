@@ -101,7 +101,8 @@ void trace_dump(void) {
   fprintf(f, "runtime\t%.3f\tthreads\t%u\tdropped\t%u\n", ns / 1e9, g_nthreads, g_dropped);
   for (uint32_t i = 0; i < nt; ++i) {
     where(w, sizeof w, g_threads[i].start);
-    fprintf(f, "thread\t%u\t%.3f\t%s\t%d\n", i, T(g_threads[i].tsc), w, g_threads[i].tid);
+    where(w2, sizeof w2, g_threads[i].object);
+    fprintf(f, "thread\t%u\t%.3f\t%s\t%s\t%d\n", i, T(g_threads[i].tsc), w, w2, g_threads[i].tid);
   }
   for (uint32_t i = 0; i < ns_; ++i) {
     const slot* s = &g_slots[i];
@@ -127,13 +128,21 @@ void trace_dump(void) {
 
 static void* writer(void* a) {
   (void)a;
-  for (;;) { sleep(3); trace_dump(); }
+  for (int i = 0;; ++i) { usleep(i < 20 ? 250000 : 3000000); trace_dump(); }
   return NULL;
 }
 
-void trace_thread_begin(void* start) {
+/* rs2client starts threads through its own wrapper, which passes {function, argument}.
+ * `object` is the vtable of a std::thread state and tells the threads apart. */
+void trace_thread_begin(void* start, void* arg) {
   if (!g_trace) return;
   uint32_t id = trace_thread_fresh();
+  uint8_t* wrap = strncmp(g_images[0].name, "rs2client", 9) ? NULL : image_export("pthread_create", NULL, NULL, NULL);
+  if (wrap && (uint8_t*)start >= wrap && (uint8_t*)start < wrap + 0x400) {
+    start = ((void**)arg)[0];
+    arg = ((void**)arg)[1];
+    if (arg && image_from_addr(*(void**)arg)) g_threads[id].object = *(void**)arg;
+  }
   g_threads[id].start = start;
   g_threads[id].tid = (int)syscall(SYS_gettid);
 }
@@ -143,7 +152,7 @@ void trace_init(const char* dir) {
   g_trace = 1;
   g_tsc0 = rdtsc();
   clock_gettime(CLOCK_MONOTONIC, &g_ts0);
-  trace_thread_begin(NULL);
+  trace_thread_begin(NULL, NULL);
   sigset_t all, old;
   sigfillset(&all);
   pthread_sigmask(SIG_SETMASK, &all, &old);

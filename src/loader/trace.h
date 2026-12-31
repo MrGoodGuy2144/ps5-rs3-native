@@ -16,7 +16,7 @@ extern slot g_slots[MAX_SLOTS];
 extern uint32_t g_nslots;
 extern uint32_t g_counts[MAX_THREADS][MAX_SLOTS]; /* each row is written by one thread only */
 extern uint32_t g_nthreads, g_order;
-extern struct thread_info { void* start; void* creator; uint64_t tsc; int tid; } g_threads[MAX_THREADS];
+extern struct thread_info { void* start; void* object; uint64_t tsc; int tid; } g_threads[MAX_THREADS];
 uint32_t trace_thread_id(void);
 void slot_missing(const slot* s, void* caller);
 static inline uint64_t rdtsc(void) { uint32_t a, d; __asm__("rdtsc" : "=a"(a), "=d"(d)); return (uint64_t)d << 32 | a; }

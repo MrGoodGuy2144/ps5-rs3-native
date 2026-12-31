@@ -35,6 +35,8 @@ static const entry table[] = {
 };
 #pragma GCC diagnostic pop
 
+extern void* __tls_get_addr(void*);
+
 int g_allow_unlisted;
 static const char* g_sdl_path;
 
@@ -95,7 +97,9 @@ void* import_bind(const image* im, uint32_t i) {
   /* Another loaded image (libcrypto, libssl) comes first, like in the system loader.
    * The program's own pthread_create export is for the PC's libraries only. */
   const image* owner = NULL;
-  void* p = image_export(name, im, &owner);
+  int type = STT_FUNC;
+  void* p = image_export(name, im, &owner, &type);
+  if (p && type == STT_OBJECT) return remember(name, p); /* e.g. libssl uses ASN.1 tables of libcrypto */
   if (p) return function(name, owner->name, p, K_PASS);
 
   const entry* e = find(name);
@@ -111,6 +115,7 @@ void* import_bind(const image* im, uint32_t i) {
   if (e->kind == K_OPTIONAL) return NULL;
   if (e->kind == K_OWN || e->kind == K_REFUSE) return function(name, "loader", e->own, e->kind);
   p = host_find(e->lib, name, version);
+  if (!p && !strcmp(name, "__tls_get_addr")) p = (void*)__tls_get_addr; /* glibc hides it from dlsym; no caller found in rs2client */
   if (e->kind == K_DATA) {
     if (!p) ldr_die("variable %s not found on this system", name);
     return p;
@@ -122,7 +127,7 @@ void* import_bind(const image* im, uint32_t i) {
 
 void* import_by_name(const char* name) {
   for (size_t k = 0; k < nbound; ++k) if (!strcmp(bound[k].name, name)) return bound[k].addr;
-  void* p = image_export(name, NULL, NULL);
+  void* p = image_export(name, NULL, NULL, NULL);
   if (p) return p;
   const entry* e = find(name);
   if (!e || e->kind == K_OPTIONAL) return NULL;

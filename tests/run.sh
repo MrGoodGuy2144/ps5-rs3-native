@@ -25,8 +25,17 @@ refuse() { # name, expected text, extra gcc flags
   if [[ $r == 126 ]] && grep -q "$2" "$d/out"; then echo "ok   $1 (refused as expected)"; else echo "FAIL $1 (exit $r; see $d/out)"; fi
 }
 unit() { gcc -Wall -Wextra -I"$root/src/loader" -o "$O/pageprot" pageprot_test.c "$root/src/loader/pageprot.c" && "$O/pageprot" && echo "ok   pageprot (unit)" || echo "FAIL pageprot"; }
+# The bundled libcrypto/libssl through our loader (needs the unpacked client).
+openssl() {
+  lib=$root/.local/app/squashfs-root/usr/lib; d=$O/openssl; mkdir -p "$d"
+  [[ -f $lib/libssl.so.1.1 ]] || { echo "skip openssl (no unpacked client)"; return; }
+  gcc -O1 -g -fPIC -pie -w -Wl,-z,now -Wl,-z,nopack-relative-relocs -Wl,--allow-shlib-undefined -o "$d/prog" openssl_bundled.c "$lib/libssl.so.1.1" "$lib/libcrypto.so.1.1" -lpthread || { echo "FAIL openssl (compile)"; return; }
+  LD_LIBRARY_PATH=$lib timeout 20 "$d/prog" >"$d/ref.out" 2>"$d/ref.err"; r=$?
+  timeout 20 "$L" --allow-unlisted --trace "$d" --lib "$lib/libcrypto.so.1.1" --lib "$lib/libssl.so.1.1" "$d/prog" >"$d/ldr.out" 2>"$d/ldr.err"; a=$?
+  if [[ $r == 0 && $a == 0 ]] && cmp -s "$d/ref.out" "$d/ldr.out"; then echo "ok   openssl (bundled 1.1, TLS handshake)"; else echo "FAIL openssl (normal $r, loader $a; see $d)"; fi
+}
 export -f one refuse; export L O root
-{ unit & for t in \
+{ unit & openssl & for t in \
     "refuse unlisted_import 'without an implementation was called: getppid'" \
     "refuse tls_initialised 'TLS has .* initialised bytes'" \
     "refuse tls_too_big 'does not fit the loader'"; do bash -c "$t" & done

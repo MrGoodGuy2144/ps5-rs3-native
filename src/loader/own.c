@@ -32,7 +32,10 @@ int own___libc_start_main(int (*main_fn)(int, char**, char**), int argc, char** 
     if (fini) atexit(fini);
     init(argc, argv, envp);
   } else image_run_init(&g_images[0], argc, argv, envp);
-  exit(main_fn(argc, argv, envp));
+  int r = main_fn(argc, argv, envp);
+  ldr_log("the program's main returned %d", r);
+  trace_dump(); /* rs2client often crashes while exiting */
+  exit(r);
 }
 
 /* ---- dynamic loading ---- */
@@ -51,7 +54,7 @@ int own_dlclose(void* h) { return is_image(h) ? 0 : dlclose(h); }
 void* own_dlsym(void* h, const char* name) {
   void* p = NULL;
   if (h != RTLD_DEFAULT && h != RTLD_NEXT && !is_image(h)) return dlsym(h, name);
-  if (h == RTLD_NEXT || !(p = image_export(name, NULL, NULL))) {
+  if (h == RTLD_NEXT || !(p = image_export(name, NULL, NULL, NULL))) {
     /* The program exports a wrapper and asks for the real one. */
     if (!strcmp(name, "pthread_create")) p = (void*)own_pthread_create;
     else p = import_by_name(name);
@@ -125,7 +128,7 @@ struct start { void* (*fn)(void*); void* arg; };
 static void* thread_start(void* p) {
   struct start s = *(struct start*)p;
   free(p);
-  trace_thread_begin((void*)s.fn);
+  trace_thread_begin((void*)s.fn, s.arg);
   return s.fn(s.arg);
 }
 int own_pthread_create(pthread_t* t, const pthread_attr_t* a, void* (*fn)(void*), void* arg) {

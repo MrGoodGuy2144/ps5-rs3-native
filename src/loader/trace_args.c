@@ -141,7 +141,16 @@ W(realpath, char*, (str p, char* o)) { char* r = real_realpath(p, o); trace_args
 W(mkstemp64, int, (char* p)) { trace_args("mkstemp %s", p); return real_mkstemp64(p); }
 W(utimes, int, (str p, ptr t)) { trace_args("utimes %s", p); return real_utimes(p, t); }
 W(fchmod, int, (int fd, u32 m)) { trace_args("fchmod %o", m); return real_fchmod(fd, m); }
-W(fcntl64, int, (int fd, int c, long a)) { int r = real_fcntl64(fd, c, a); trace_args(c == 1 || c == 3 ? "fcntl cmd=%d%s" : "fcntl cmd=%d%s arg=%#lx", c, r < 0 ? " -> error" : "", a); return r; }
+W(fcntl64, int, (int fd, int c, long a)) {
+  if (c >= 5 && c <= 7) { /* file locks (SQLite); Linux struct flock */
+    const struct { short type, whence; long start, len; int pid; }* l = (const void*)a;
+    short want = l->type;
+    long start = l->start, len = l->len;
+    int q = real_fcntl64(fd, c, a);
+    trace_args("fcntl cmd=%d lock type=%d whence=%d start=%#lx len=%ld%s", c, want, l->whence, start, len, q < 0 ? " -> error" : "");
+    return q;
+  }
+  int r = real_fcntl64(fd, c, a); trace_args(c == 1 || c == 3 ? "fcntl cmd=%d%s" : "fcntl cmd=%d%s arg=%#lx", c, r < 0 ? " -> error" : "", a); return r; }
 W(ioctl, int, (int fd, unsigned long c, ptr a)) { int r = real_ioctl(fd, c, a); trace_args("ioctl %#lx%s", c, r < 0 ? " -> error" : ""); return r; }
 
 /* ---- network: names, ports and options only ---- */

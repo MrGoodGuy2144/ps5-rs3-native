@@ -61,7 +61,7 @@ void image_protect(image* im);
 void image_run_init(image* im, int argc, char** argv, char** envp);
 void image_run_fini(image* im);
 image* image_from_addr(const void* p);
-void* image_export(const char* name, const image* skip, const image** owner);
+void* image_export(const char* name, const image* skip, const image** owner, int* type);
 const Elf64_Sym* image_nearest(const image* im, const void* p);
 
 /* ---- imports.c ---- */
@@ -80,7 +80,7 @@ void* host_symbol(const char* name);     /* the PC function behind an OWN entry 
 extern int g_trace;
 void* slot_new(const char* name, const char* from, void* target, int kind);
 void trace_init(const char* dir);
-void trace_thread_begin(void* start);    /* new thread identity for this %fs */
+void trace_thread_begin(void* start, void* arg);    /* new thread identity for this %fs */
 void trace_args(const char* key_fmt, ...) __attribute__((format(printf, 1, 2)));
 void trace_args_range(long long value, const char* key_fmt, ...) __attribute__((format(printf, 2, 3)));
 void trace_dump(void);

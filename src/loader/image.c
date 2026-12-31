@@ -111,7 +111,7 @@ image* image_load(const char* path) {
   return im;
 }
 
-void* image_export(const char* name, const image* skip, const image** owner) {
+void* image_export(const char* name, const image* skip, const image** owner, int* type) {
   for (int k = 0; k < g_nimages; ++k) {
     const image* im = &g_images[k];
     if (im == skip) continue;
@@ -121,6 +121,7 @@ void* image_export(const char* name, const image* skip, const image** owner) {
       if (im->versym && (im->versym[i] & 0x8000)) continue; /* old, hidden version */
       if (strcmp(im->strtab + s->st_name, name)) continue;
       if (owner) *owner = im;
+      if (type) *type = ELF64_ST_TYPE(s->st_info);
       return im->base + s->st_value;
     }
   }
