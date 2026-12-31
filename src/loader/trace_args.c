@@ -230,7 +230,12 @@ W(eglMakeCurrent, u32, (ptr d, ptr a, ptr b, ptr c)) { u32 r = real_eglMakeCurre
 
 /* ---- OpenGL. Functions handed out by eglGetProcAddress get a stub as well, so they are counted. ---- */
 static str (*real_glGetStringi)(u32, u32);
-static str t_glGetStringi(u32 n, u32 i) { trace_args("glGetStringi %#x", n); return real_glGetStringi(n, i); }
+static str t_glGetStringi(u32 n, u32 i) {
+  str r = real_glGetStringi(n, i);
+  trace_args("glGetStringi %#x", n);
+  if (n == 0x1f03 && r) trace_args("driver has %s", r);
+  return r;
+}
 static void (*real_glGetInternalformativ)(u32, u32, u32, int, int*);
 static void t_glGetInternalformativ(u32 t, u32 f, u32 p, int n, int* v) { real_glGetInternalformativ(t, f, p, n, v); trace_args("glGetInternalformativ target=%#x format=%#x %#x -> %d", t, f, p, n > 0 ? *v : 0); }
 W(eglGetProcAddress, ptr, (str n)) {
@@ -262,6 +267,7 @@ W(glTexImage2D, void, (u32 t, int l, int f, int w, int h, int b, u32 fm, u32 ty,
 }
 /* Which extension names the program compares against. */
 static void note_ext(str a, str b) {
+  if (a && b && !strncmp(a, "GL_", 3) && !strcmp(a, b)) trace_args("GL extension found: %s", a);
   if (a && !strncmp(a, "GL_", 3) && strlen(a) < 80) trace_args("GL name compared: %s", a);
   if (b && !strncmp(b, "GL_", 3) && strlen(b) < 80) trace_args("GL name compared: %s", b);
 }
