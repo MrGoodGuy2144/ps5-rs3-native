@@ -1,0 +1,20 @@
+.deps
+.env
+.local/
+__pycache__/
+*.pyc
+build/
+dist/
+*.log
+*.elf
+*.self
+*.sprx
+*.prx
+*.pkg
+*.zip
+# Jagex's files and sign-in data: never in the repository
+rs2client*
+*.jcache
+*.ldb
+*creds*
+session*.txt
