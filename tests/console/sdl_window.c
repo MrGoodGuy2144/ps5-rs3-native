@@ -116,7 +116,7 @@ int main(int argc, char **argv)
     usleep(200000);
     need(!callbacks, "sound starts paused");
     SDL_PauseAudioDevice(sound, 0);
-    text("playing; use controller, keyboard, mouse, Options for the menu, the PS button"); end();
+    text("playing; use the controller, keyboard, mouse, L3 + R3 for the on-screen keyboard, the PS button"); end();
     int rounds = 0, focus = 0;
     for (; frames < 44100 * seconds && rounds < (seconds + 5) * 250; rounds++)
     {
