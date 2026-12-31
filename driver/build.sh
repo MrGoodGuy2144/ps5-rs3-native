@@ -15,7 +15,7 @@ want=$(cat driver/patches/*.patch driver/build.sh | sha256sum | cut -c1-16)
 rm -rf "$src" "$out"
 git clone -q --no-checkout "$base" "$src" && git -C "$src" checkout -q -b app "$commit"
 git -C "$src" -c user.name=build -c user.email=build@localhost am -q "$root"/driver/patches/*.patch
-mkdir -p "$out/lib"; cp -a "$old/sdk/include" "$out/include"; cp "$old/LICENSE" "$old/THIRD_PARTY_NOTICES.md" "$out/"
+mkdir -p "$out/sdk/lib"; cp -a "$old/sdk/include" "$out/sdk/include"; cp "$old/LICENSE" "$old/THIRD_PARTY_NOTICES.md" "$out/"
 candidates=$(sed -n 4p "$old/runtime-config.txt") runtime=$(sed -n 5p "$old/runtime-config.txt")
 runtime=${runtime/-DPS5_DRAW_PROFILE=1/}  # the released build times every draw with lfence
 name="1.0.5 + $(git -C "$src" rev-list --count "$commit"..HEAD) patches"
@@ -29,18 +29,24 @@ cc() { PS5_PAYLOAD_SDK=$root/.deps/native/ps5-payload-sdk PS5_CLANG=${PS5_CLANG:
 cc $candidates -include "$out/id.h" -c -o "$out/ps5_screen.o" "$src/src/gallium/ps5/ps5_screen.c" &
 cc -Dmain=ps5_agc_gate2_run -DAGC_TRIANGLE_SUBMIT=1 -DAGC_RUNTIME_PACKAGES=1 -c -o "$out/ps5_agc_runtime_backend.o" "$src/src/platform/ps5_agc_runtime_backend.c"
 wait $!
-# One rename list for all archives: output, settings, ending the process, and things an app cannot do.
+cc $candidates -Wno-unreachable-code-generic-assoc -DPS5_ENABLE_COMPRESSED_FALLBACK_CANDIDATE=1 -DPS5_ENABLE_CORE_CONTEXT_CANDIDATE=1 -I"$mesa/src/mesa" \
+  -c -o "$out/ps5_egl.o" "$src/src/egl/ps5_egl.c"
+# One rename list for all archives: memory, output, settings, ending the process, and things an app cannot do.
 renames=()
-for f in printf vprintf fprintf vfprintf puts fputs putchar fflush getenv _Exit abort system popen pclose isatty mkstemp mkstemps openlog syslog __assert pthread_create; do
+for f in _Znwm=new _Znam=new _ZnwmRKSt9nothrow_t=new_nothrow _ZdlPv=delete _ZdaPv=delete _ZdlPvm=delete_sized; do
+  renames+=(--redefine-sym "${f%=*}=gldrv_${f#*=}")
+done
+for f in malloc calloc realloc free posix_memalign malloc_usable_size sceKernelAllocateDirectMemory sceKernelReleaseDirectMemory \
+  printf vprintf fprintf vfprintf puts fputs putchar fflush getenv _Exit exit abort system popen pclose isatty mkstemp mkstemps openlog syslog __assert pthread_create; do
   renames+=(--redefine-sym "$f=gldrv_$f")
 done
 for a in "$old"/sdk/lib/*.a; do
   n=$(basename "$a")
-  if [[ $n == libPS5OpenGL.a ]]; then cp "$a" "$out/lib/"; continue; fi
+  if [[ $n == libPS5OpenGL.a ]]; then cp "$a" "$out/sdk/lib/"; continue; fi
   [[ $n != libPS5OpenGLCore33.a ]] || continue
   cp "$a" "$out/work.a"
-  [[ $n != libps5_opengl_core33.a ]] || llvm-ar r "$out/work.a" "$out/ps5_screen.o" "$out/ps5_agc_runtime_backend.o"
-  nice -n 19 llvm-objcopy --strip-debug "${renames[@]}" "$out/work.a" "$out/lib/$n"
+  [[ $n != libps5_opengl_core33.a ]] || llvm-ar r "$out/work.a" "$out"/ps5_{screen,agc_runtime_backend,egl}.o
+  nice -n 19 llvm-objcopy --strip-debug "${renames[@]}" "$out/work.a" "$out/sdk/lib/$n"
 done
 rm -f "$out/work.a" "$out"/ps5_*.o
 echo "$want" >"$out/built"

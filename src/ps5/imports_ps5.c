@@ -69,7 +69,8 @@ void* import_bind(const image* im, uint32_t i) {
   if (e && e->kind == K_OPTIONAL) return NULL;
   if (e && e->kind == K_DATA) return e->addr;
   if (!e) core_log("%s: import %s is in no fragment; stops when called", im->name, name);
-  if (e && e->addr && is_hot(name)) return remember(name, e->addr);
+  /* OpenGL directly as well, unless its calls are to be seen in crash reports */
+  if (e && e->addr && (is_hot(name) || (name[0] == 'g' && name[1] == 'l' && !strcmp(e->area, "egl") && !core_debug()))) return remember(name, e->addr);
   return remember(name, slot_new(name, e ? e->area : "unlisted", e ? e->addr : NULL, e ? e->kind : K_REFUSE));
 }
 

@@ -58,6 +58,7 @@ void* ps5_memalign(size_t align, size_t n) {
   while (a < align && a < ((size_t)1 << 40)) a *= 2; /* glibc rounds odd alignments up */
   return result(mi_malloc_aligned(n, a), n);
 }
+int core_heap_owns(const void* p) { return p && mi_is_in_heap_region(p); }
 size_t ps5_malloc_usable_size(void* p) { return p ? mi_usable_size(p) : 0; }
 
 struct linux_mallinfo { int arena, ordblks, smblks, hblks, hblkhd, usmblks, fsmblks, uordblks, fordblks, keepcost; };

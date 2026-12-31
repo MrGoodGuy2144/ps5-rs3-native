@@ -42,6 +42,7 @@ struct guest_thread {
   void* net_private[4];
   void* files_private[8];
   void* sdl_private[4];
+  void* tls_block;         /* egl_tls.c: our own and the driver's thread variables */
 };
 _Static_assert(offsetof(struct guest_thread, copied[4]) == 0x28, "canary");
 _Static_assert(offsetof(struct guest_thread, magic) == 0x30, "layout");

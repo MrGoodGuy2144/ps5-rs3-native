@@ -18,6 +18,11 @@ void core_run_thread_exit(struct guest_thread* t); /* C++ thread_local destructo
 void core_memory_open(void);
 /* Direct memory with its old contents; align up to 2 MB at least. NULL without memory. */
 void* core_direct_map(size_t bytes, size_t align, const char* what);
+/* Memory of the graphics driver, which takes it from the system itself: bytes > 0 before taking, < 0 after giving back.
+ * Returns -1 over its limit. */
+int core_direct_driver(int64_t bytes);
+void core_direct_numbers(size_t* ours, size_t* driver, size_t* all);
+int core_heap_owns(const void* p); /* 1: from ps5_malloc and friends */
 int core_direct_unmap(void* base, size_t bytes); /* only a whole block from core_direct_map */
 void core_heap_thread_done(void);
 const char* core_program_path(void);
@@ -37,3 +42,4 @@ extern _Thread_local struct guest_thread test_guest_thread;
 #define ENTER() guest_thread_enter()
 #endif
 #define SELF_ERRNO(e) (void)(SELF()->guest_errno = (e))
+void egl_thread_ends(void); /* egl.c: lets go of the thread's OpenGL context */
