@@ -1,0 +1,6 @@
+# RS3 Native tests; see src/ps5/main.c for the options.
++native
+core_self
++stop core_missing
++crash core_crash
+core_self

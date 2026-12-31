@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/* start-up, memory, dynamic loading, exit, process things, zlib. Kinds: OWN = our ps5_<name>, HOST = the console's function as it is,
+ * DATA = our variable ps5_data_<name>, STUB = stops the program at the first call. */
+OWN(abort)                              // rs2client, libcrypto
+HOST(adler32)                           // rs2client
+OWN(calloc)                             // rs2client, libcrypto
+OWN(closelog)                           // libcrypto
+HOST(compress)                          // rs2client
+HOST(compressBound)                     // rs2client
+HOST(crc32)                             // rs2client
+OWN(__cxa_atexit)                       // rs2client, libcrypto
+OWN(__cxa_finalize)                     // rs2client, libcrypto, libssl
+OWN(__cxa_thread_atexit_impl)           // rs2client
+OWN(_dl_find_object)  
+OWN(dl_iterate_phdr)                    // rs2client
+OWN(dladdr)                             // rs2client, libcrypto
+OWN(dlclose)                            // rs2client, libcrypto
+OWN(dlerror)                            // rs2client, libcrypto
+OWN(dlopen)                             // rs2client, libcrypto
+OWN(dlsym)                              // rs2client, libcrypto
+OWN(__errno_location)                   // rs2client, libcrypto, libssl
+OWN(execvp)                             // rs2client
+OWN(exit)                               // rs2client
+OWN(fork)                               // rs2client
+OWN(free)                               // rs2client, libcrypto
+OWN(get_nprocs)                         // rs2client
+OWN(getauxval)                          // libcrypto
+OWN(getcontext)                         // libcrypto
+OWN(getentropy)                         // libcrypto
+OWN(getenv)                             // rs2client, libcrypto
+OWN(geteuid)                            // rs2client
+HOST(getpid)                            // rs2client, libcrypto
+OWN(getpwuid_r)                         // rs2client
+OPTIONAL(__gmon_start__)                // rs2client, libcrypto, libssl
+HOST(inflate)                           // rs2client
+HOST(inflateEnd)                        // rs2client
+HOST(inflateInit_)                      // rs2client
+HOST(inflateInit2_)                     // rs2client
+HOST(inflateReset)                      // rs2client
+HOST(inflateReset2)                     // rs2client
+OPTIONAL(_ITM_deregisterTMCloneTable)   // rs2client, libcrypto, libssl
+OPTIONAL(_ITM_registerTMCloneTable)     // rs2client, libcrypto, libssl
+OWN(__libc_start_main)                  // rs2client
+OWN(_longjmp)                           // libcrypto
+OWN(__longjmp_chk)                      // rs2client
+OWN(madvise)                            // libcrypto
+OWN(makecontext)                        // libcrypto
+OWN(mallinfo)                           // rs2client
+OWN(malloc)                             // rs2client, libcrypto
+OWN(malloc_usable_size)                 // rs2client
+OWN(memalign)                           // rs2client
+OWN(mlock)                              // libcrypto
+OWN(mmap)                               // libcrypto
+OWN(mmap64)                             // rs2client
+OWN(mprotect)                           // libcrypto
+OWN(mremap)                             // rs2client
+OWN(munmap)                             // rs2client, libcrypto
+OWN(openlog)                            // libcrypto
+OWN(pclose)                             // rs2client
+OWN(popen)                              // rs2client
+OWN(realloc)                            // rs2client, libcrypto
+OWN(__register_atfork)                  // libcrypto
+OWN(secure_getenv)                      // libcrypto
+OWN(setcontext)                         // libcrypto
+OWN(_setjmp)                            // rs2client, libcrypto
+OWN(shmat)                              // libcrypto
+OWN(shmdt)                              // libcrypto
+OWN(shmget)                             // libcrypto
+OWN(__stack_chk_fail)                   // rs2client, libcrypto, libssl
+OWN(sysconf)                            // rs2client, libcrypto
+OWN(sysinfo)                            // rs2client
+OWN(__syslog_chk)                       // libcrypto
+OWN(system)                             // rs2client
+OWN(tcgetattr)                          // libcrypto
+OWN(tcsetattr)                          // libcrypto
+OWN(__tls_get_addr)                     // rs2client
+OWN(uname)                              // libcrypto
+HOST(uncompress)                        // rs2client
+OWN(waitpid)                            // rs2client
+HOST(zlibVersion)                       // rs2client
