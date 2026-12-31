@@ -4,7 +4,7 @@ ps5-opengl 1.0.5 by BlackBearReloaded (source commit ad0d38a, GPL-3.0-or-later, 
 three objects that are rebuilt with `patches/`:
 
 - `0001` to `0005`: faster draw calls, compressed textures and uploads; copied from the probe's branch (`probe-gl`, commit
-  ae4f931), where their tests and the switches (`PS5GL_FAST=<sum>` in env.txt) are described. Newer ones can be copied over them.
+  85b969c), where their tests and the switches (`PS5GL_FAST=<sum>` in env.txt) are described. Newer ones can be copied over them.
 - `9001`: off-screen surfaces up to 3840x2160 in every screen mode, because the client's window is one (src/ps5/egl.c).
 
 `make driver` (build.sh) makes `.local/gl-sdk`, and `make app` does it when needed. It needs two things, by default links:
