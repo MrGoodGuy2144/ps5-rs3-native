@@ -252,7 +252,8 @@ if (( ${#pacbrew_libs[@]} > 0 )); then
     link_inputs+=(--start-group "${pacbrew_libs[@]}" --end-group)
 fi
 # The C++ library for the game (dynamic_cast, strings, chrono); after the app's own operators
-link_inputs+=(--start-group "$sdk_root"/target/lib/{libc++,libc++abi,libunwind}.a \
+# (-L: libc++abi names libpthread by itself)
+link_inputs+=("-L$sdk_root/target/lib" --start-group "$sdk_root"/target/lib/{libc++,libc++abi,libunwind}.a \
     "$("$target_compiler" --print-resource-dir)/lib/linux/libclang_rt.builtins-x86_64.a" --end-group)
 ninja_inputs=("$native/ps5-pie.ld" "$native/app-symbols.map" "$sdk_root/bin/prospero-lld")
 for input in "${link_inputs[@]}" "$sdk_root"/target/lib/*.so; do

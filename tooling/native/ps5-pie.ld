@@ -16,6 +16,7 @@ PHDRS {
     relro PT_LOAD FLAGS (0x6);
     data PT_LOAD FLAGS (0x6);
     dynamic PT_DYNAMIC FLAGS (0x6);
+    tls PT_TLS FLAGS (0x4);
 }
 
 SECTIONS {
@@ -75,8 +76,9 @@ SECTIONS {
         *(.dynamic)
     } : data : dynamic
     .data : { *(.data .data.*) } : data
-    .tdata : { *(.tdata .tdata.*) } : data
-    .tbss : { *(.tbss .tbss.*) } : data
+    /* lld needs a PT_TLS header here to compute %fs offsets (TPOFF). */
+    .tdata : { *(.tdata .tdata.*) } : data : tls
+    .tbss : { *(.tbss .tbss.*) } : data : tls
     .bss : {
         *(.bss .bss.*)
         *(COMMON)

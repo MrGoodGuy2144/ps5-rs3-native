@@ -1,0 +1,1041 @@
+RS3N TLS probe version 2, log in /data
+BEGIN 1 facts
+PASS the %fs base can be asked for
+INFO main: B 0x8ff800080, T 0x6fe010000, T-B -8615035008, pthread_self 0x880f4c540, stack 7eeffbc68
+INFO main: mapped from B on: 0x3f80 (looked at 0x4000); below T: 0x10000; from T on: 0
+INFO main: B-256 not mapped
+INFO main: B-240 not mapped
+INFO main: B-224 not mapped
+INFO main: B-208 not mapped
+INFO main: B-192 not mapped
+INFO main: B-176 not mapped
+INFO main: B-160 not mapped
+INFO main: B-144 not mapped
+INFO main: B-128: 0000000000000004, 0000000000000000
+INFO main: B+0: 00000006fe010000 =T, 00000008ff8000c0 in B's page
+INFO main: B+16: 0000000880f4c540 =pthread_self, 0000000000000000
+INFO main: B+48: 0000000000000000, 00000008ff800080 =B
+INFO main: B+64: 0000000000000003, 0000000000000002
+INFO main: B+80: 00000006fe000300 pointer, 0001000880dac540
+INFO main: the other 66 lines of 16 bytes from B-256 to B+1024 are zero
+INFO main: last word that is not zero is at B+0x58
+INFO thread 1: B 0x8ff804080, T 0x6fe020000, T-B -8614985856, pthread_self 0x880f4c9c0, stack 7eedf7f88
+INFO thread 1: mapped from B on: 0x3f80 (looked at 0x4000); below T: 0x20000; from T on: 0
+INFO thread 1: B+0: 00000006fe020000 =T, 00000008ff8040c0 in B's page
+INFO thread 1: B+16: 0000000880f4c9c0 =pthread_self, 0000000000000000
+INFO thread 1: B+48: 0000000000000000, 00000008ff804080 =B
+INFO thread 1: B+64: 0000000000000007, 0000000000000004
+INFO thread 1: B+80: 00000006fe010300 pointer, 0000000000000000
+INFO thread 1: the other 75 lines of 16 bytes from B-256 to B+1024 are zero
+INFO thread 1: last word that is not zero is at B+0x50
+INFO thread 2: B 0x8ff808080, T 0x6fe030000, T-B -8614936704, pthread_self 0x880f4ce40, stack 7eede3f88
+INFO thread 2: mapped from B on: 0x3f80 (looked at 0x4000); below T: 0x30000; from T on: 0
+INFO thread 2: B+0: 00000006fe030000 =T, 00000008ff8080c0 in B's page
+INFO thread 2: B+16: 0000000880f4ce40 =pthread_self, 0000000000000000
+INFO thread 2: B+48: 0000000000000000, 00000008ff808080 =B
+INFO thread 2: B+64: 0000000000000007, 0000000000000004
+INFO thread 2: B+80: 00000006fe020300 pointer, 0000000000000000
+INFO thread 2: the other 75 lines of 16 bytes from B-256 to B+1024 are zero
+INFO thread 2: last word that is not zero is at B+0x50
+INFO thread 3: B 0x8ff80c080, T 0x6fe040000, T-B -8614887552, pthread_self 0x880f4d2c0, stack 7eedcff88
+INFO thread 3: mapped from B on: 0x3f80 (looked at 0x4000); below T: 0x40000; from T on: 0
+INFO thread 3: B+0: 00000006fe040000 =T, 00000008ff80c0c0 in B's page
+INFO thread 3: B+16: 0000000880f4d2c0 =pthread_self, 0000000000000000
+INFO thread 3: B+48: 0000000000000000, 00000008ff80c080 =B
+INFO thread 3: B+64: 0000000000000007, 0000000000000004
+INFO thread 3: B+80: 00000006fe030300 pointer, 0000000000000000
+INFO thread 3: the other 75 lines of 16 bytes from B-256 to B+1024 are zero
+INFO thread 3: last word that is not zero is at B+0x50
+BEGIN 1 block
+PASS our block 6fe000300 = T-0xfd00
+PASS the whole block is mapped
+PASS zero at start (0 of 8096 words are not)
+PASS writable, pattern reads back
+BEGIN 2 exec: anon + mprotect RX
+INFO memory at 20001c000
+INFO protection 0x5 granted for 16384 KB in 70 us
+INFO the system lists 20001c000 as 20001c000-20101c000 protection 0x1 (status 0x00000000)
+PASS anon + mprotect RX: code ran at 4 of 4 places
+PASS anon + mprotect RX: the data part behind the code is still writable
+INFO protection 0x7 granted for 16 KB in 33 us
+INFO anon + mprotect RX: a single RWX page next to it works
+INFO anon + mprotect RX: 1.75 ns per call
+BEGIN 2 exec: anon + mprotect R then RX
+INFO memory at 20221c000
+INFO protection 0x5 granted for 16384 KB in 118 us
+INFO the system lists 20221c000 as 20221c000-20321c000 protection 0x1 (status 0x00000000)
+PASS anon + mprotect R then RX: code ran at 4 of 4 places
+PASS anon + mprotect R then RX: the data part behind the code is still writable
+INFO protection 0x7 granted for 16 KB in 65 us
+INFO anon + mprotect R then RX: a single RWX page next to it works
+INFO anon + mprotect R then RX: 1.74 ns per call
+BEGIN 2 exec: anon + sceKernelMprotect RX
+INFO memory at 20221c000
+INFO protection 0x5 granted for 16384 KB in 68 us
+INFO the system lists 20221c000 as 20221c000-20321c000 protection 0x1 (status 0x00000000)
+PASS anon + sceKernelMprotect RX: code ran at 4 of 4 places
+PASS anon + sceKernelMprotect RX: the data part behind the code is still writable
+INFO protection 0x7 granted for 16 KB in 32 us
+INFO anon + sceKernelMprotect RX: a single RWX page next to it works
+INFO anon + sceKernelMprotect RX: 1.76 ns per call
+BEGIN 2 exec: flexible + sceKernelMprotect RX
+INFO memory at 20221c000
+INFO protection 0x5 granted for 16384 KB in 70 us
+INFO the system lists 20221c000 as 20221c000-20321c000 protection 0x1 (status 0x00000000)
+PASS flexible + sceKernelMprotect RX: code ran at 4 of 4 places
+PASS flexible + sceKernelMprotect RX: the data part behind the code is still writable
+INFO protection 0x7 granted for 16 KB in 37 us
+INFO flexible + sceKernelMprotect RX: a single RWX page next to it works
+INFO flexible + sceKernelMprotect RX: 1.75 ns per call
+BEGIN 2 exec: direct + sceKernelMprotect RX
+INFO memory at 1000000000
+INFO protection 0x5 granted for 16384 KB in 36 us
+INFO the system lists 1000000000 as 1000000000-1001000000 protection 0x1 (status 0x00000000)
+PASS direct + sceKernelMprotect RX: code ran at 4 of 4 places
+PASS direct + sceKernelMprotect RX: the data part behind the code is still writable
+INFO protection 0x7 granted for 16 KB in 35 us
+INFO direct + sceKernelMprotect RX: a single RWX page next to it works
+INFO direct + sceKernelMprotect RX: 1.77 ns per call
+BEGIN 2 exec: direct + mprotect RX
+INFO memory at 1000000000
+INFO protection 0x5 granted for 16384 KB in 34 us
+INFO the system lists 1000000000 as 1000000000-1001000000 protection 0x1 (status 0x00000000)
+PASS direct + mprotect RX: code ran at 4 of 4 places
+PASS direct + mprotect RX: the data part behind the code is still writable
+INFO protection 0x7 granted for 16 KB in 34 us
+INFO direct + mprotect RX: a single RWX page next to it works
+INFO direct + mprotect RX: 1.74 ns per call
+BEGIN 2 exec: direct + sceKernelMprotect RWX
+INFO memory at 1000000000
+INFO protection 0x7 granted for 16384 KB in 35 us
+INFO the system lists 1000000000 as 1000000000-1001000000 protection 0x3 (status 0x00000000)
+PASS direct + sceKernelMprotect RWX: code ran at 4 of 4 places
+PASS direct + sceKernelMprotect RWX: the data part behind the code is still writable
+PASS direct + sceKernelMprotect RWX: code rewritten in place runs
+INFO direct + sceKernelMprotect RWX: 1.76 ns per call
+BEGIN 2 exec: anon + sceKernelMprotect RWX
+INFO memory at 20221c000
+INFO protection 0x7 granted for 16384 KB in 67 us
+INFO the system lists 20221c000 as 20221c000-20321c000 protection 0x3 (status 0x00000000)
+PASS anon + sceKernelMprotect RWX: code ran at 4 of 4 places
+PASS anon + sceKernelMprotect RWX: the data part behind the code is still writable
+PASS anon + sceKernelMprotect RWX: code rewritten in place runs
+INFO anon + sceKernelMprotect RWX: 1.77 ns per call
+BEGIN 2 exec: anon + mprotect RWX
+INFO memory at 20221c000
+INFO protection 0x7 granted for 16384 KB in 71 us
+INFO the system lists 20221c000 as 20221c000-20321c000 protection 0x3 (status 0x00000000)
+PASS anon + mprotect RWX: code ran at 4 of 4 places
+PASS anon + mprotect RWX: the data part behind the code is still writable
+PASS anon + mprotect RWX: code rewritten in place runs
+INFO anon + mprotect RWX: 1.73 ns per call
+BEGIN 2 exec: anon mapped RWX at once
+INFO memory at 20221c000
+INFO the system lists 20221c000 as 20221c000-20441c000 protection 0x3 (status 0x00000000)
+INFO code at +0: fault, signal 11, address 20221c000
+FAIL anon mapped RWX at once: code ran at 0 of 4 places
+PASS anon mapped RWX at once: the data part behind the code is still writable
+BEGIN 2 exec: JIT shared memory
+INFO sceKernelJitCreateSharedMemory returned 0x80020001
+BEGIN 2 exec: callbacks
+INFO using 'anon + mprotect RX' at 20001c000
+INFO protection 0x3 granted for 16 KB in 50 us
+INFO protection 0x5 granted for 16 KB in 42 us
+PASS code in that memory calls back into the program
+PASS the same in a new thread
+BEGIN 3 map sizes
+INFO flexible memory: 448 MB configured, 408 MB free
+INFO direct memory: 11712 MB in all, largest free piece 11710 MB (0x00000000)
+INFO mmap RW 256 MB: ok at 20221c000 (nothing written)
+INFO mmap RW 512 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap RW 1024 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap RW 2048 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap RW 3072 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap RW 4096 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap no access 256 MB: ok at 20221c000 (nothing written)
+INFO mmap no access 512 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap no access 1024 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap no access 2048 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap no access 3072 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap no access 4096 MB: refused, errno 12 (Cannot allocate memory)
+INFO reserve 1024 MB of addresses: 0x00000000 at 202220000
+INFO reserve 2048 MB of addresses: 0x00000000 at 202220000
+INFO reserve 3072 MB of addresses: 0x00000000 at 202220000
+INFO reserve 4096 MB of addresses: 0x00000000 at 202220000
+BEGIN 3 unwinder
+INFO dl_iterate_phdr is in none of the 2 loaded modules
+INFO dl_iterate_phdr: not found; this program is at 403f30
+INFO sceKernelGetModuleInfoForUnwind(this program): 0x00000000 'eboot.bin' eh_frame_hdr 430000
+INFO sceKernelGetModuleInfoForUnwind(our code memory): 0x80020003 '' eh_frame_hdr 0
+BEGIN 3 module record
+INFO sceKernelGetModuleInfoFromAddr returned 0x80020003
+BEGIN 3 __tls_get_addr
+RS3N TLS probe version 2, log in /data
+CONTINUED: the run before ended inside a step; it is skipped now
+BEGIN 1 facts
+PASS the %fs base can be asked for
+INFO main: B 0x8ff800080, T 0x6fe010000, T-B -8615035008, pthread_self 0x880f4c540, stack 7eeffbc68
+INFO main: mapped from B on: 0x3f80 (looked at 0x4000); below T: 0x10000; from T on: 0
+INFO main: B-256 not mapped
+INFO main: B-240 not mapped
+INFO main: B-224 not mapped
+INFO main: B-208 not mapped
+INFO main: B-192 not mapped
+INFO main: B-176 not mapped
+INFO main: B-160 not mapped
+INFO main: B-144 not mapped
+INFO main: B-128: 0000000000000004, 0000000000000000
+INFO main: B+0: 00000006fe010000 =T, 00000008ff8000c0 in B's page
+INFO main: B+16: 0000000880f4c540 =pthread_self, 0000000000000000
+INFO main: B+48: 0000000000000000, 00000008ff800080 =B
+INFO main: B+64: 0000000000000003, 0000000000000002
+INFO main: B+80: 00000006fe000300 pointer, 0001000880dac540
+INFO main: the other 66 lines of 16 bytes from B-256 to B+1024 are zero
+INFO main: last word that is not zero is at B+0x58
+INFO thread 1: B 0x8ff804080, T 0x6fe020000, T-B -8614985856, pthread_self 0x880f4c9c0, stack 7eedf7f88
+INFO thread 1: mapped from B on: 0x3f80 (looked at 0x4000); below T: 0x20000; from T on: 0
+INFO thread 1: B+0: 00000006fe020000 =T, 00000008ff8040c0 in B's page
+INFO thread 1: B+16: 0000000880f4c9c0 =pthread_self, 0000000000000000
+INFO thread 1: B+48: 0000000000000000, 00000008ff804080 =B
+INFO thread 1: B+64: 0000000000000007, 0000000000000004
+INFO thread 1: B+80: 00000006fe010300 pointer, 0000000000000000
+INFO thread 1: the other 75 lines of 16 bytes from B-256 to B+1024 are zero
+INFO thread 1: last word that is not zero is at B+0x50
+INFO thread 2: B 0x8ff808080, T 0x6fe030000, T-B -8614936704, pthread_self 0x880f4ce40, stack 7eede3f88
+INFO thread 2: mapped from B on: 0x3f80 (looked at 0x4000); below T: 0x30000; from T on: 0
+INFO thread 2: B+0: 00000006fe030000 =T, 00000008ff8080c0 in B's page
+INFO thread 2: B+16: 0000000880f4ce40 =pthread_self, 0000000000000000
+INFO thread 2: B+48: 0000000000000000, 00000008ff808080 =B
+INFO thread 2: B+64: 0000000000000007, 0000000000000004
+INFO thread 2: B+80: 00000006fe020300 pointer, 0000000000000000
+INFO thread 2: the other 75 lines of 16 bytes from B-256 to B+1024 are zero
+INFO thread 2: last word that is not zero is at B+0x50
+INFO thread 3: B 0x8ff80c080, T 0x6fe040000, T-B -8614887552, pthread_self 0x880f4d2c0, stack 7eedcff88
+INFO thread 3: mapped from B on: 0x3f80 (looked at 0x4000); below T: 0x40000; from T on: 0
+INFO thread 3: B+0: 00000006fe040000 =T, 00000008ff80c0c0 in B's page
+INFO thread 3: B+16: 0000000880f4d2c0 =pthread_self, 0000000000000000
+INFO thread 3: B+48: 0000000000000000, 00000008ff80c080 =B
+INFO thread 3: B+64: 0000000000000007, 0000000000000004
+INFO thread 3: B+80: 00000006fe030300 pointer, 0000000000000000
+INFO thread 3: the other 75 lines of 16 bytes from B-256 to B+1024 are zero
+INFO thread 3: last word that is not zero is at B+0x50
+BEGIN 1 block
+PASS our block 6fe000300 = T-0xfd00
+PASS the whole block is mapped
+PASS zero at start (0 of 8096 words are not)
+PASS writable, pattern reads back
+BEGIN 2 exec: anon + mprotect RX
+INFO memory at 20001c000
+INFO protection 0x5 granted for 16384 KB in 77 us
+INFO the system lists 20001c000 as 20001c000-20101c000 protection 0x1 (status 0x00000000)
+PASS anon + mprotect RX: code ran at 4 of 4 places
+PASS anon + mprotect RX: the data part behind the code is still writable
+INFO protection 0x7 granted for 16 KB in 32 us
+INFO anon + mprotect RX: a single RWX page next to it works
+INFO anon + mprotect RX: 1.73 ns per call
+BEGIN 2 exec: anon + mprotect R then RX
+INFO memory at 20221c000
+INFO protection 0x5 granted for 16384 KB in 123 us
+INFO the system lists 20221c000 as 20221c000-20321c000 protection 0x1 (status 0x00000000)
+PASS anon + mprotect R then RX: code ran at 4 of 4 places
+PASS anon + mprotect R then RX: the data part behind the code is still writable
+INFO protection 0x7 granted for 16 KB in 72 us
+INFO anon + mprotect R then RX: a single RWX page next to it works
+INFO anon + mprotect R then RX: 1.73 ns per call
+BEGIN 2 exec: anon + sceKernelMprotect RX
+INFO memory at 20221c000
+INFO protection 0x5 granted for 16384 KB in 70 us
+INFO the system lists 20221c000 as 20221c000-20321c000 protection 0x1 (status 0x00000000)
+PASS anon + sceKernelMprotect RX: code ran at 4 of 4 places
+PASS anon + sceKernelMprotect RX: the data part behind the code is still writable
+INFO protection 0x7 granted for 16 KB in 33 us
+INFO anon + sceKernelMprotect RX: a single RWX page next to it works
+INFO anon + sceKernelMprotect RX: 1.73 ns per call
+BEGIN 2 exec: flexible + sceKernelMprotect RX
+INFO memory at 20221c000
+INFO protection 0x5 granted for 16384 KB in 73 us
+INFO the system lists 20221c000 as 20221c000-20321c000 protection 0x1 (status 0x00000000)
+PASS flexible + sceKernelMprotect RX: code ran at 4 of 4 places
+PASS flexible + sceKernelMprotect RX: the data part behind the code is still writable
+INFO protection 0x7 granted for 16 KB in 43 us
+INFO flexible + sceKernelMprotect RX: a single RWX page next to it works
+INFO flexible + sceKernelMprotect RX: 1.73 ns per call
+BEGIN 2 exec: direct + sceKernelMprotect RX
+INFO memory at 1000000000
+INFO protection 0x5 granted for 16384 KB in 40 us
+INFO the system lists 1000000000 as 1000000000-1001000000 protection 0x1 (status 0x00000000)
+PASS direct + sceKernelMprotect RX: code ran at 4 of 4 places
+PASS direct + sceKernelMprotect RX: the data part behind the code is still writable
+INFO protection 0x7 granted for 16 KB in 35 us
+INFO direct + sceKernelMprotect RX: a single RWX page next to it works
+INFO direct + sceKernelMprotect RX: 1.74 ns per call
+BEGIN 2 exec: direct + mprotect RX
+INFO memory at 1000000000
+INFO protection 0x5 granted for 16384 KB in 37 us
+INFO the system lists 1000000000 as 1000000000-1001000000 protection 0x1 (status 0x00000000)
+PASS direct + mprotect RX: code ran at 4 of 4 places
+PASS direct + mprotect RX: the data part behind the code is still writable
+INFO protection 0x7 granted for 16 KB in 33 us
+INFO direct + mprotect RX: a single RWX page next to it works
+INFO direct + mprotect RX: 1.74 ns per call
+BEGIN 2 exec: direct + sceKernelMprotect RWX
+INFO memory at 1000000000
+INFO protection 0x7 granted for 16384 KB in 34 us
+INFO the system lists 1000000000 as 1000000000-1001000000 protection 0x3 (status 0x00000000)
+PASS direct + sceKernelMprotect RWX: code ran at 4 of 4 places
+PASS direct + sceKernelMprotect RWX: the data part behind the code is still writable
+PASS direct + sceKernelMprotect RWX: code rewritten in place runs
+INFO direct + sceKernelMprotect RWX: 1.72 ns per call
+BEGIN 2 exec: anon + sceKernelMprotect RWX
+INFO memory at 20221c000
+INFO protection 0x7 granted for 16384 KB in 81 us
+INFO the system lists 20221c000 as 20221c000-20321c000 protection 0x3 (status 0x00000000)
+PASS anon + sceKernelMprotect RWX: code ran at 4 of 4 places
+PASS anon + sceKernelMprotect RWX: the data part behind the code is still writable
+PASS anon + sceKernelMprotect RWX: code rewritten in place runs
+INFO anon + sceKernelMprotect RWX: 1.73 ns per call
+BEGIN 2 exec: anon + mprotect RWX
+INFO memory at 20221c000
+INFO protection 0x7 granted for 16384 KB in 69 us
+INFO the system lists 20221c000 as 20221c000-20321c000 protection 0x3 (status 0x00000000)
+PASS anon + mprotect RWX: code ran at 4 of 4 places
+PASS anon + mprotect RWX: the data part behind the code is still writable
+PASS anon + mprotect RWX: code rewritten in place runs
+INFO anon + mprotect RWX: 1.73 ns per call
+BEGIN 2 exec: anon mapped RWX at once
+INFO memory at 20221c000
+INFO the system lists 20221c000 as 20221c000-20441c000 protection 0x3 (status 0x00000000)
+INFO code at +0: fault, signal 11, address 20221c000
+FAIL anon mapped RWX at once: code ran at 0 of 4 places
+PASS anon mapped RWX at once: the data part behind the code is still writable
+BEGIN 2 exec: JIT shared memory
+INFO sceKernelJitCreateSharedMemory returned 0x80020001
+BEGIN 2 exec: callbacks
+INFO using 'anon + mprotect RX' at 20001c000
+INFO protection 0x3 granted for 16 KB in 51 us
+INFO protection 0x5 granted for 16 KB in 31 us
+PASS code in that memory calls back into the program
+PASS the same in a new thread
+BEGIN 3 map sizes
+INFO flexible memory: 448 MB configured, 408 MB free
+INFO direct memory: 11712 MB in all, largest free piece 11710 MB (0x00000000)
+INFO mmap RW 256 MB: ok at 20221c000 (nothing written)
+INFO mmap RW 512 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap RW 1024 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap RW 2048 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap RW 3072 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap RW 4096 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap no access 256 MB: ok at 20221c000 (nothing written)
+INFO mmap no access 512 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap no access 1024 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap no access 2048 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap no access 3072 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap no access 4096 MB: refused, errno 12 (Cannot allocate memory)
+INFO reserve 1024 MB of addresses: 0x00000000 at 202220000
+INFO reserve 2048 MB of addresses: 0x00000000 at 202220000
+INFO reserve 3072 MB of addresses: 0x00000000 at 202220000
+INFO reserve 4096 MB of addresses: 0x00000000 at 202220000
+BEGIN 3 unwinder
+INFO dl_iterate_phdr is in none of the 2 loaded modules
+INFO dl_iterate_phdr: not found; this program is at 403f30
+INFO sceKernelGetModuleInfoForUnwind(this program): 0x00000000 'eboot.bin' eh_frame_hdr 430000
+INFO sceKernelGetModuleInfoForUnwind(our code memory): 0x80020003 '' eh_frame_hdr 0
+BEGIN 3 module record
+INFO sceKernelGetModuleInfoFromAddr returned 0x80020003
+SKIP 3 __tls_get_addr: an earlier run ended inside it (crash, or closed there)
+BEGIN 3 threads, default stack
+INFO thread 0: B 0x8ff814080 T 0x6fe060000 block 6fe050300 mapped 1 dirty 0 lost 0
+INFO thread 1: B 0x8ff818080 T 0x6fe070000 block 6fe060300 mapped 1 dirty 0 lost 0
+INFO thread 2: B 0x8ff81c080 T 0x6fe080000 block 6fe070300 mapped 1 dirty 0 lost 0
+INFO thread 3: B 0x8ff820080 T 0x6fe090000 block 6fe080300 mapped 1 dirty 0 lost 0
+INFO thread 4: B 0x8ff824080 T 0x6fe0a0000 block 6fe090300 mapped 1 dirty 0 lost 0
+INFO thread 5: B 0x8ff828080 T 0x6fe0b0000 block 6fe0a0300 mapped 1 dirty 0 lost 0
+INFO thread 6: B 0x8ff82c080 T 0x6fe0c0000 block 6fe0b0300 mapped 1 dirty 0 lost 0
+INFO thread 7: B 0x8ff830080 T 0x6fe0d0000 block 6fe0c0300 mapped 1 dirty 0 lost 0
+PASS 8 of 8 threads: block below T, mapped, zero at start, own values kept
+PASS every thread has its own block
+PASS the main thread's block is untouched
+BEGIN 3 threads, 8 MB stack
+INFO thread 0: B 0x8ff804080 T 0x6fe020000 block 6fe010300 mapped 1 dirty 0 lost 0
+INFO thread 1: B 0x8ff808080 T 0x6fe030000 block 6fe020300 mapped 1 dirty 0 lost 0
+INFO thread 2: B 0x8ff80c080 T 0x6fe040000 block 6fe030300 mapped 1 dirty 0 lost 0
+INFO thread 3: B 0x8ff810080 T 0x6fe050000 block 6fe040300 mapped 1 dirty 0 lost 0
+INFO thread 4: B 0x8ff814080 T 0x6fe060000 block 6fe050300 mapped 1 dirty 0 lost 0
+INFO thread 5: B 0x8ff818080 T 0x6fe070000 block 6fe060300 mapped 1 dirty 0 lost 0
+INFO thread 6: B 0x8ff81c080 T 0x6fe080000 block 6fe070300 mapped 1 dirty 0 lost 0
+INFO thread 7: B 0x8ff820080 T 0x6fe090000 block 6fe080300 mapped 1 dirty 0 lost 0
+PASS 8 of 8 threads: block below T, mapped, zero at start, own values kept
+PASS every thread has its own block
+PASS the main thread's block is untouched
+BEGIN 3 threads, scePthreadCreate
+INFO thread 0: B 0x8ff804080 T 0x6fe020000 block 6fe010300 mapped 1 dirty 0 lost 0
+INFO thread 1: B 0x8ff808080 T 0x6fe030000 block 6fe020300 mapped 1 dirty 0 lost 0
+INFO thread 2: B 0x8ff80c080 T 0x6fe040000 block 6fe030300 mapped 1 dirty 0 lost 0
+INFO thread 3: B 0x8ff810080 T 0x6fe050000 block 6fe040300 mapped 1 dirty 0 lost 0
+INFO thread 4: B 0x8ff814080 T 0x6fe060000 block 6fe050300 mapped 1 dirty 0 lost 0
+INFO thread 5: B 0x8ff818080 T 0x6fe070000 block 6fe060300 mapped 1 dirty 0 lost 0
+INFO thread 6: B 0x8ff81c080 T 0x6fe080000 block 6fe070300 mapped 1 dirty 0 lost 0
+INFO thread 7: B 0x8ff820080 T 0x6fe090000 block 6fe080300 mapped 1 dirty 0 lost 0
+PASS 8 of 8 threads: block below T, mapped, zero at start, own values kept
+PASS every thread has its own block
+PASS the main thread's block is untouched
+BEGIN 3 200 threads in a row
+PASS 200 of 200 threads one after another were right, 0 started with old values
+INFO flexible memory 351232 -> 351232 KB
+BEGIN 4 move and back, shift A
+PASS prepared: B 0x8ff804080, N 0x6fe01ffc0
+PASS moved (answer 0), the system then says 0x6fe01ffc0
+PASS guest-style reads through %fs, bad ones: 0
+PASS moved back (answer 0), the system says 0x8ff804080; the thread ended
+INFO %fs:0x28 is 0, %fs:0 is 0x6fe020000
+BEGIN 4 move and back, shift B
+PASS prepared: B 0x8ff808080, N 0x6fe02ffc0
+PASS moved (answer 0), the system then says 0x6fe02ffc0
+PASS guest-style reads through %fs, bad ones: 0
+PASS moved back (answer 0), the system says 0x8ff808080; the thread ended
+INFO %fs:0x28 is 0, %fs:0 is 0x6fe02ffc0
+BEGIN 4 move and back, shift C
+PASS prepared: B 0x8ff80c080, N 0x880014340
+PASS moved (answer 0), the system then says 0x880014340
+PASS guest-style reads through %fs, bad ones: 0
+PASS moved back (answer 0), the system says 0x8ff80c080; the thread ended
+INFO %fs:0x28 is 0, %fs:0 is 0x880014340
+BEGIN 5 use the system, no shift
+INFO doing: clock
+INFO doing: busy loop
+INFO doing: sleep
+INFO doing: malloc
+INFO doing: mmap
+INFO doing: mutex, condition, rwlock
+INFO doing: file and errno
+INFO doing: printf
+INFO doing: thread
+INFO doing: thread-specific
+INFO doing: C++ thread_local
+INFO doing: modules
+INFO 2 modules, 'malloc' not found by name
+INFO doing: localhost socket
+INFO doing: raise
+INFO doing: signals from outside
+PASS no shift: all 15 uses of the system worked, 0 did not
+PASS 3 of 3 signals handled, 0 with a wrong %fs
+PASS destructors at the end: thread-specific 1, C++ 1 (1 each expected)
+BEGIN 5 use the system, shift A
+INFO doing: clock
+INFO doing: busy loop
+INFO doing: sleep
+INFO doing: malloc
+INFO doing: mmap
+INFO doing: mutex, condition, rwlock
+INFO doing: file and errno
+INFO doing: printf
+INFO doing: thread
+INFO doing: thread-specific
+INFO doing: C++ thread_local
+INFO doing: modules
+INFO 2 modules, 'malloc' not found by name
+INFO doing: localhost socket
+INFO doing: raise
+INFO doing: signals from outside
+PASS shift A: all 15 uses of the system worked, 0 did not
+PASS 3 of 3 signals handled, 0 with a wrong %fs
+PASS destructors at the end: thread-specific 1, C++ 1 (1 each expected)
+BEGIN 5 use the system, shift B
+INFO doing: clock
+INFO doing: busy loop
+INFO doing: sleep
+INFO doing: malloc
+INFO doing: mmap
+INFO doing: mutex, condition, rwlock
+INFO doing: file and errno
+INFO doing: printf
+INFO doing: thread
+INFO doing: thread-specific
+INFO doing: C++ thread_local
+INFO doing: modules
+INFO 2 modules, 'malloc' not found by name
+INFO doing: localhost socket
+INFO doing: raise
+INFO doing: signals from outside
+PASS shift B: all 15 uses of the system worked, 0 did not
+PASS 3 of 3 signals handled, 0 with a wrong %fs
+PASS destructors at the end: thread-specific 1, C++ 1 (1 each expected)
+BEGIN 5 use the system, shift C
+INFO doing: clock
+INFO doing: busy loop
+INFO doing: sleep
+INFO doing: malloc
+INFO doing: mmap
+INFO doing: mutex, condition, rwlock
+INFO doing: file and errno
+INFO doing: printf
+INFO doing: thread
+INFO doing: thread-specific
+INFO doing: C++ thread_local
+INFO doing: modules
+INFO 2 modules, 'malloc' not found by name
+INFO doing: localhost socket
+INFO doing: raise
+INFO doing: signals from outside
+PASS shift C: all 15 uses of the system worked, 0 did not
+PASS 3 of 3 signals handled, 0 with a wrong %fs
+PASS destructors at the end: thread-specific 1, C++ 1 (1 each expected)
+BEGIN 6 thread ends, shift A
+INFO 200 threads that end with %fs moved back
+PASS moved back: 200 of 200 good, 200 destructors ran
+INFO 5 different B, flexible memory 350208 -> 350208 KB
+INFO 200 threads that end with %fs still moved
+PASS still moved: 200 of 200 good, 200 destructors ran
+INFO 5 different B, flexible memory 350208 -> 350208 KB
+BEGIN 6 thread ends, shift B
+INFO 200 threads that end with %fs moved back
+PASS moved back: 200 of 200 good, 200 destructors ran
+INFO 5 different B, flexible memory 350208 -> 350208 KB
+INFO 200 threads that end with %fs still moved
+PASS still moved: 200 of 200 good, 200 destructors ran
+INFO 5 different B, flexible memory 350208 -> 350208 KB
+BEGIN 6 thread ends, shift C
+INFO 200 threads that end with %fs moved back
+PASS moved back: 200 of 200 good, 200 destructors ran
+INFO 5 different B, flexible memory 350208 -> 350208 KB
+INFO 200 threads that end with %fs still moved
+PASS still moved: 200 of 200 good, 200 destructors ran
+INFO 5 different B, flexible memory 350208 -> 350208 KB
+BEGIN 7 main thread, no shift
+INFO doing: clock
+INFO doing: busy loop
+INFO doing: sleep
+INFO doing: malloc
+INFO doing: mmap
+INFO doing: mutex, condition, rwlock
+INFO doing: file and errno
+INFO doing: printf
+INFO doing: thread
+INFO doing: thread-specific
+INFO doing: C++ thread_local
+INFO doing: modules
+INFO 2 modules, 'malloc' not found by name
+INFO doing: localhost socket
+INFO doing: raise
+INFO doing: signals from outside
+PASS main thread, no shift: all uses of the system worked, 0 did not (last: ending)
+PASS %fs is back at B
+BEGIN 7 main thread, shift A
+INFO doing: clock
+INFO doing: busy loop
+INFO doing: sleep
+INFO doing: malloc
+INFO doing: mmap
+INFO doing: mutex, condition, rwlock
+INFO doing: file and errno
+INFO doing: printf
+INFO doing: thread
+INFO doing: thread-specific
+INFO doing: C++ thread_local
+FAIL C++ thread_local: answer 1, guest's view wrong 0, thread mixed up 0
+INFO doing: modules
+INFO 2 modules, 'malloc' not found by name
+INFO doing: localhost socket
+INFO doing: raise
+INFO doing: signals from outside
+FAIL main thread, shift A: all uses of the system worked, 1 did not (last: ending)
+PASS %fs is back at B
+BEGIN 7 main thread, shift B
+INFO doing: clock
+INFO doing: busy loop
+INFO doing: sleep
+INFO doing: malloc
+INFO doing: mmap
+INFO doing: mutex, condition, rwlock
+INFO doing: file and errno
+INFO doing: printf
+INFO doing: thread
+INFO doing: thread-specific
+INFO doing: C++ thread_local
+FAIL C++ thread_local: answer 1, guest's view wrong 0, thread mixed up 0
+INFO doing: modules
+INFO 2 modules, 'malloc' not found by name
+INFO doing: localhost socket
+INFO doing: raise
+INFO doing: signals from outside
+FAIL main thread, shift B: all uses of the system worked, 1 did not (last: ending)
+PASS %fs is back at B
+BEGIN 7 main thread, shift C
+INFO doing: clock
+INFO doing: busy loop
+INFO doing: sleep
+INFO doing: malloc
+INFO doing: mmap
+INFO doing: mutex, condition, rwlock
+INFO doing: file and errno
+INFO doing: printf
+INFO doing: thread
+INFO doing: thread-specific
+INFO doing: C++ thread_local
+FAIL C++ thread_local: answer 1, guest's view wrong 0, thread mixed up 0
+INFO doing: modules
+INFO 2 modules, 'malloc' not found by name
+INFO doing: localhost socket
+INFO doing: raise
+INFO doing: signals from outside
+FAIL main thread, shift C: all uses of the system worked, 1 did not (last: ending)
+PASS %fs is back at B
+BEGIN 8 load, shift A
+PASS 16 threads: 711786 rounds, 0 with a wrong %fs or block, 0 threads failed
+PASS 15456 signals sent, 15456 handled (some merge), 0 with a wrong %fs
+BEGIN 8 load, shift B
+PASS 16 threads: 711834 rounds, 0 with a wrong %fs or block, 0 threads failed
+PASS 15472 signals sent, 15472 handled (some merge), 0 with a wrong %fs
+BEGIN 8 load, shift C
+PASS 16 threads: 711969 rounds, 0 with a wrong %fs or block, 0 threads failed
+PASS 15472 signals sent, 15472 handled (some merge), 0 with a wrong %fs
+BEGIN 9 guest code, shift A
+PASS thread 0: guest code with canary, block, slot and callback, 50000 rounds, 0 wrong
+PASS thread 1: guest code with canary, block, slot and callback, 50000 rounds, 0 wrong
+BEGIN 9 guest code, shift B
+PASS thread 0: guest code with canary, block, slot and callback, 50000 rounds, 0 wrong
+PASS thread 1: guest code with canary, block, slot and callback, 50000 rounds, 0 wrong
+BEGIN 9 guest code, shift C
+PASS thread 0: guest code with canary, block, slot and callback, 50000 rounds, 0 wrong
+PASS thread 1: guest code with canary, block, slot and callback, 50000 rounds, 0 wrong
+BEGIN 10 cost
+PASS setting %fs costs 1208 ns, asking for it 864 ns
+BEGIN 10 threads at once
+INFO 200 threads at once (tried 200, error 0), 117 KB of flexible memory each; free after: 325632 of 349184 KB
+BEGIN 11 faults on purpose
+PASS a read of address 8 faults and is caught (signal 11, address 8)
+RS3N TLS probe version 2, log in /data
+CONTINUED: the run before ended inside a step; it is skipped now
+BEGIN 1 facts
+PASS the %fs base can be asked for
+INFO main: B 0x8ff800080, T 0x6fe010000, T-B -8615035008, pthread_self 0x880f4c540, stack 7eeffbc68
+INFO main: mapped from B on: 0x3f80 (looked at 0x4000); below T: 0x10000; from T on: 0
+INFO main: B-256 not mapped
+INFO main: B-240 not mapped
+INFO main: B-224 not mapped
+INFO main: B-208 not mapped
+INFO main: B-192 not mapped
+INFO main: B-176 not mapped
+INFO main: B-160 not mapped
+INFO main: B-144 not mapped
+INFO main: B-128: 0000000000000004, 0000000000000000
+INFO main: B+0: 00000006fe010000 =T, 00000008ff8000c0 in B's page
+INFO main: B+16: 0000000880f4c540 =pthread_self, 0000000000000000
+INFO main: B+48: 0000000000000000, 00000008ff800080 =B
+INFO main: B+64: 0000000000000003, 0000000000000002
+INFO main: B+80: 00000006fe000300 pointer, 0001000880dac540
+INFO main: the other 66 lines of 16 bytes from B-256 to B+1024 are zero
+INFO main: last word that is not zero is at B+0x58
+INFO thread 1: B 0x8ff804080, T 0x6fe020000, T-B -8614985856, pthread_self 0x880f4c9c0, stack 7eedf7f88
+INFO thread 1: mapped from B on: 0x3f80 (looked at 0x4000); below T: 0x20000; from T on: 0
+INFO thread 1: B+0: 00000006fe020000 =T, 00000008ff8040c0 in B's page
+INFO thread 1: B+16: 0000000880f4c9c0 =pthread_self, 0000000000000000
+INFO thread 1: B+48: 0000000000000000, 00000008ff804080 =B
+INFO thread 1: B+64: 0000000000000007, 0000000000000004
+INFO thread 1: B+80: 00000006fe010300 pointer, 0000000000000000
+INFO thread 1: the other 75 lines of 16 bytes from B-256 to B+1024 are zero
+INFO thread 1: last word that is not zero is at B+0x50
+INFO thread 2: B 0x8ff808080, T 0x6fe030000, T-B -8614936704, pthread_self 0x880f4ce40, stack 7eede3f88
+INFO thread 2: mapped from B on: 0x3f80 (looked at 0x4000); below T: 0x30000; from T on: 0
+INFO thread 2: B+0: 00000006fe030000 =T, 00000008ff8080c0 in B's page
+INFO thread 2: B+16: 0000000880f4ce40 =pthread_self, 0000000000000000
+INFO thread 2: B+48: 0000000000000000, 00000008ff808080 =B
+INFO thread 2: B+64: 0000000000000007, 0000000000000004
+INFO thread 2: B+80: 00000006fe020300 pointer, 0000000000000000
+INFO thread 2: the other 75 lines of 16 bytes from B-256 to B+1024 are zero
+INFO thread 2: last word that is not zero is at B+0x50
+INFO thread 3: B 0x8ff80c080, T 0x6fe040000, T-B -8614887552, pthread_self 0x880f4d2c0, stack 7eedcff88
+INFO thread 3: mapped from B on: 0x3f80 (looked at 0x4000); below T: 0x40000; from T on: 0
+INFO thread 3: B+0: 00000006fe040000 =T, 00000008ff80c0c0 in B's page
+INFO thread 3: B+16: 0000000880f4d2c0 =pthread_self, 0000000000000000
+INFO thread 3: B+48: 0000000000000000, 00000008ff80c080 =B
+INFO thread 3: B+64: 0000000000000007, 0000000000000004
+INFO thread 3: B+80: 00000006fe030300 pointer, 0000000000000000
+INFO thread 3: the other 75 lines of 16 bytes from B-256 to B+1024 are zero
+INFO thread 3: last word that is not zero is at B+0x50
+BEGIN 1 block
+PASS our block 6fe000300 = T-0xfd00
+PASS the whole block is mapped
+PASS zero at start (0 of 8096 words are not)
+PASS writable, pattern reads back
+BEGIN 2 exec: anon + mprotect RX
+INFO memory at 20001c000
+INFO protection 0x5 granted for 16384 KB in 67 us
+INFO the system lists 20001c000 as 20001c000-20101c000 protection 0x1 (status 0x00000000)
+PASS anon + mprotect RX: code ran at 4 of 4 places
+PASS anon + mprotect RX: the data part behind the code is still writable
+INFO protection 0x7 granted for 16 KB in 32 us
+INFO anon + mprotect RX: a single RWX page next to it works
+INFO anon + mprotect RX: 1.73 ns per call
+BEGIN 2 exec: anon + mprotect R then RX
+INFO memory at 20221c000
+INFO protection 0x5 granted for 16384 KB in 119 us
+INFO the system lists 20221c000 as 20221c000-20321c000 protection 0x1 (status 0x00000000)
+PASS anon + mprotect R then RX: code ran at 4 of 4 places
+PASS anon + mprotect R then RX: the data part behind the code is still writable
+INFO protection 0x7 granted for 16 KB in 65 us
+INFO anon + mprotect R then RX: a single RWX page next to it works
+INFO anon + mprotect R then RX: 1.74 ns per call
+BEGIN 2 exec: anon + sceKernelMprotect RX
+INFO memory at 20221c000
+INFO protection 0x5 granted for 16384 KB in 67 us
+INFO the system lists 20221c000 as 20221c000-20321c000 protection 0x1 (status 0x00000000)
+PASS anon + sceKernelMprotect RX: code ran at 4 of 4 places
+PASS anon + sceKernelMprotect RX: the data part behind the code is still writable
+INFO protection 0x7 granted for 16 KB in 34 us
+INFO anon + sceKernelMprotect RX: a single RWX page next to it works
+INFO anon + sceKernelMprotect RX: 1.74 ns per call
+BEGIN 2 exec: flexible + sceKernelMprotect RX
+INFO memory at 20221c000
+INFO protection 0x5 granted for 16384 KB in 68 us
+INFO the system lists 20221c000 as 20221c000-20321c000 protection 0x1 (status 0x00000000)
+PASS flexible + sceKernelMprotect RX: code ran at 4 of 4 places
+PASS flexible + sceKernelMprotect RX: the data part behind the code is still writable
+INFO protection 0x7 granted for 16 KB in 33 us
+INFO flexible + sceKernelMprotect RX: a single RWX page next to it works
+INFO flexible + sceKernelMprotect RX: 1.73 ns per call
+BEGIN 2 exec: direct + sceKernelMprotect RX
+INFO memory at 1000000000
+INFO protection 0x5 granted for 16384 KB in 45 us
+INFO the system lists 1000000000 as 1000000000-1001000000 protection 0x1 (status 0x00000000)
+PASS direct + sceKernelMprotect RX: code ran at 4 of 4 places
+PASS direct + sceKernelMprotect RX: the data part behind the code is still writable
+INFO protection 0x7 granted for 16 KB in 39 us
+INFO direct + sceKernelMprotect RX: a single RWX page next to it works
+INFO direct + sceKernelMprotect RX: 1.74 ns per call
+BEGIN 2 exec: direct + mprotect RX
+INFO memory at 1000000000
+INFO protection 0x5 granted for 16384 KB in 34 us
+INFO the system lists 1000000000 as 1000000000-1001000000 protection 0x1 (status 0x00000000)
+PASS direct + mprotect RX: code ran at 4 of 4 places
+PASS direct + mprotect RX: the data part behind the code is still writable
+INFO protection 0x7 granted for 16 KB in 36 us
+INFO direct + mprotect RX: a single RWX page next to it works
+INFO direct + mprotect RX: 1.76 ns per call
+BEGIN 2 exec: direct + sceKernelMprotect RWX
+INFO memory at 1000000000
+INFO protection 0x7 granted for 16384 KB in 35 us
+INFO the system lists 1000000000 as 1000000000-1001000000 protection 0x3 (status 0x00000000)
+PASS direct + sceKernelMprotect RWX: code ran at 4 of 4 places
+PASS direct + sceKernelMprotect RWX: the data part behind the code is still writable
+PASS direct + sceKernelMprotect RWX: code rewritten in place runs
+INFO direct + sceKernelMprotect RWX: 1.76 ns per call
+BEGIN 2 exec: anon + sceKernelMprotect RWX
+INFO memory at 20221c000
+INFO protection 0x7 granted for 16384 KB in 69 us
+INFO the system lists 20221c000 as 20221c000-20321c000 protection 0x3 (status 0x00000000)
+PASS anon + sceKernelMprotect RWX: code ran at 4 of 4 places
+PASS anon + sceKernelMprotect RWX: the data part behind the code is still writable
+PASS anon + sceKernelMprotect RWX: code rewritten in place runs
+INFO anon + sceKernelMprotect RWX: 1.76 ns per call
+BEGIN 2 exec: anon + mprotect RWX
+INFO memory at 20221c000
+INFO protection 0x7 granted for 16384 KB in 84 us
+INFO the system lists 20221c000 as 20221c000-20321c000 protection 0x3 (status 0x00000000)
+PASS anon + mprotect RWX: code ran at 4 of 4 places
+PASS anon + mprotect RWX: the data part behind the code is still writable
+PASS anon + mprotect RWX: code rewritten in place runs
+INFO anon + mprotect RWX: 1.75 ns per call
+BEGIN 2 exec: anon mapped RWX at once
+INFO memory at 20221c000
+INFO the system lists 20221c000 as 20221c000-20441c000 protection 0x3 (status 0x00000000)
+INFO code at +0: fault, signal 11, address 20221c000
+FAIL anon mapped RWX at once: code ran at 0 of 4 places
+PASS anon mapped RWX at once: the data part behind the code is still writable
+BEGIN 2 exec: JIT shared memory
+INFO sceKernelJitCreateSharedMemory returned 0x80020001
+BEGIN 2 exec: callbacks
+INFO using 'anon + mprotect RX' at 20001c000
+INFO protection 0x3 granted for 16 KB in 47 us
+INFO protection 0x5 granted for 16 KB in 31 us
+PASS code in that memory calls back into the program
+PASS the same in a new thread
+BEGIN 3 map sizes
+INFO flexible memory: 448 MB configured, 408 MB free
+INFO direct memory: 11712 MB in all, largest free piece 11710 MB (0x00000000)
+INFO mmap RW 256 MB: ok at 20221c000 (nothing written)
+INFO mmap RW 512 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap RW 1024 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap RW 2048 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap RW 3072 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap RW 4096 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap no access 256 MB: ok at 20221c000 (nothing written)
+INFO mmap no access 512 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap no access 1024 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap no access 2048 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap no access 3072 MB: refused, errno 12 (Cannot allocate memory)
+INFO mmap no access 4096 MB: refused, errno 12 (Cannot allocate memory)
+INFO reserve 1024 MB of addresses: 0x00000000 at 202220000
+INFO reserve 2048 MB of addresses: 0x00000000 at 202220000
+INFO reserve 3072 MB of addresses: 0x00000000 at 202220000
+INFO reserve 4096 MB of addresses: 0x00000000 at 202220000
+BEGIN 3 unwinder
+INFO dl_iterate_phdr is in none of the 2 loaded modules
+INFO dl_iterate_phdr: not found; this program is at 403f30
+INFO sceKernelGetModuleInfoForUnwind(this program): 0x00000000 'eboot.bin' eh_frame_hdr 430000
+INFO sceKernelGetModuleInfoForUnwind(our code memory): 0x80020003 '' eh_frame_hdr 0
+BEGIN 3 module record
+INFO sceKernelGetModuleInfoFromAddr returned 0x80020003
+SKIP 3 __tls_get_addr: an earlier run ended inside it (crash, or closed there)
+BEGIN 3 threads, default stack
+INFO thread 0: B 0x8ff814080 T 0x6fe060000 block 6fe050300 mapped 1 dirty 0 lost 0
+INFO thread 1: B 0x8ff818080 T 0x6fe070000 block 6fe060300 mapped 1 dirty 0 lost 0
+INFO thread 2: B 0x8ff81c080 T 0x6fe080000 block 6fe070300 mapped 1 dirty 0 lost 0
+INFO thread 3: B 0x8ff820080 T 0x6fe090000 block 6fe080300 mapped 1 dirty 0 lost 0
+INFO thread 4: B 0x8ff824080 T 0x6fe0a0000 block 6fe090300 mapped 1 dirty 0 lost 0
+INFO thread 5: B 0x8ff828080 T 0x6fe0b0000 block 6fe0a0300 mapped 1 dirty 0 lost 0
+INFO thread 6: B 0x8ff82c080 T 0x6fe0c0000 block 6fe0b0300 mapped 1 dirty 0 lost 0
+INFO thread 7: B 0x8ff830080 T 0x6fe0d0000 block 6fe0c0300 mapped 1 dirty 0 lost 0
+PASS 8 of 8 threads: block below T, mapped, zero at start, own values kept
+PASS every thread has its own block
+PASS the main thread's block is untouched
+BEGIN 3 threads, 8 MB stack
+INFO thread 0: B 0x8ff804080 T 0x6fe020000 block 6fe010300 mapped 1 dirty 0 lost 0
+INFO thread 1: B 0x8ff808080 T 0x6fe030000 block 6fe020300 mapped 1 dirty 0 lost 0
+INFO thread 2: B 0x8ff80c080 T 0x6fe040000 block 6fe030300 mapped 1 dirty 0 lost 0
+INFO thread 3: B 0x8ff810080 T 0x6fe050000 block 6fe040300 mapped 1 dirty 0 lost 0
+INFO thread 4: B 0x8ff814080 T 0x6fe060000 block 6fe050300 mapped 1 dirty 0 lost 0
+INFO thread 5: B 0x8ff818080 T 0x6fe070000 block 6fe060300 mapped 1 dirty 0 lost 0
+INFO thread 6: B 0x8ff81c080 T 0x6fe080000 block 6fe070300 mapped 1 dirty 0 lost 0
+INFO thread 7: B 0x8ff820080 T 0x6fe090000 block 6fe080300 mapped 1 dirty 0 lost 0
+PASS 8 of 8 threads: block below T, mapped, zero at start, own values kept
+PASS every thread has its own block
+PASS the main thread's block is untouched
+BEGIN 3 threads, scePthreadCreate
+INFO thread 0: B 0x8ff804080 T 0x6fe020000 block 6fe010300 mapped 1 dirty 0 lost 0
+INFO thread 1: B 0x8ff808080 T 0x6fe030000 block 6fe020300 mapped 1 dirty 0 lost 0
+INFO thread 2: B 0x8ff80c080 T 0x6fe040000 block 6fe030300 mapped 1 dirty 0 lost 0
+INFO thread 3: B 0x8ff810080 T 0x6fe050000 block 6fe040300 mapped 1 dirty 0 lost 0
+INFO thread 4: B 0x8ff814080 T 0x6fe060000 block 6fe050300 mapped 1 dirty 0 lost 0
+INFO thread 5: B 0x8ff818080 T 0x6fe070000 block 6fe060300 mapped 1 dirty 0 lost 0
+INFO thread 6: B 0x8ff81c080 T 0x6fe080000 block 6fe070300 mapped 1 dirty 0 lost 0
+INFO thread 7: B 0x8ff820080 T 0x6fe090000 block 6fe080300 mapped 1 dirty 0 lost 0
+PASS 8 of 8 threads: block below T, mapped, zero at start, own values kept
+PASS every thread has its own block
+PASS the main thread's block is untouched
+BEGIN 3 200 threads in a row
+PASS 200 of 200 threads one after another were right, 0 started with old values
+INFO flexible memory 351232 -> 351232 KB
+BEGIN 4 move and back, shift A
+PASS prepared: B 0x8ff804080, N 0x6fe01ffc0
+PASS moved (answer 0), the system then says 0x6fe01ffc0
+PASS guest-style reads through %fs, bad ones: 0
+PASS moved back (answer 0), the system says 0x8ff804080; the thread ended
+INFO %fs:0x28 is 0, %fs:0 is 0x6fe020000
+BEGIN 4 move and back, shift B
+PASS prepared: B 0x8ff808080, N 0x6fe02ffc0
+PASS moved (answer 0), the system then says 0x6fe02ffc0
+PASS guest-style reads through %fs, bad ones: 0
+PASS moved back (answer 0), the system says 0x8ff808080; the thread ended
+INFO %fs:0x28 is 0, %fs:0 is 0x6fe02ffc0
+BEGIN 4 move and back, shift C
+PASS prepared: B 0x8ff80c080, N 0x880014340
+PASS moved (answer 0), the system then says 0x880014340
+PASS guest-style reads through %fs, bad ones: 0
+PASS moved back (answer 0), the system says 0x8ff80c080; the thread ended
+INFO %fs:0x28 is 0, %fs:0 is 0x880014340
+BEGIN 5 use the system, no shift
+INFO doing: clock
+INFO doing: busy loop
+INFO doing: sleep
+INFO doing: malloc
+INFO doing: mmap
+INFO doing: mutex, condition, rwlock
+INFO doing: file and errno
+INFO doing: printf
+INFO doing: thread
+INFO doing: thread-specific
+INFO doing: C++ thread_local
+INFO doing: modules
+INFO 2 modules, 'malloc' not found by name
+INFO doing: localhost socket
+INFO doing: raise
+INFO doing: signals from outside
+PASS no shift: all 15 uses of the system worked, 0 did not
+PASS 3 of 3 signals handled, 0 with a wrong %fs
+PASS destructors at the end: thread-specific 1, C++ 1 (1 each expected)
+BEGIN 5 use the system, shift A
+INFO doing: clock
+INFO doing: busy loop
+INFO doing: sleep
+INFO doing: malloc
+INFO doing: mmap
+INFO doing: mutex, condition, rwlock
+INFO doing: file and errno
+INFO doing: printf
+INFO doing: thread
+INFO doing: thread-specific
+INFO doing: C++ thread_local
+INFO doing: modules
+INFO 2 modules, 'malloc' not found by name
+INFO doing: localhost socket
+INFO doing: raise
+INFO doing: signals from outside
+PASS shift A: all 15 uses of the system worked, 0 did not
+PASS 3 of 3 signals handled, 0 with a wrong %fs
+PASS destructors at the end: thread-specific 1, C++ 1 (1 each expected)
+BEGIN 5 use the system, shift B
+INFO doing: clock
+INFO doing: busy loop
+INFO doing: sleep
+INFO doing: malloc
+INFO doing: mmap
+INFO doing: mutex, condition, rwlock
+INFO doing: file and errno
+INFO doing: printf
+INFO doing: thread
+INFO doing: thread-specific
+INFO doing: C++ thread_local
+INFO doing: modules
+INFO 2 modules, 'malloc' not found by name
+INFO doing: localhost socket
+INFO doing: raise
+INFO doing: signals from outside
+PASS shift B: all 15 uses of the system worked, 0 did not
+PASS 3 of 3 signals handled, 0 with a wrong %fs
+PASS destructors at the end: thread-specific 1, C++ 1 (1 each expected)
+BEGIN 5 use the system, shift C
+INFO doing: clock
+INFO doing: busy loop
+INFO doing: sleep
+INFO doing: malloc
+INFO doing: mmap
+INFO doing: mutex, condition, rwlock
+INFO doing: file and errno
+INFO doing: printf
+INFO doing: thread
+INFO doing: thread-specific
+INFO doing: C++ thread_local
+INFO doing: modules
+INFO 2 modules, 'malloc' not found by name
+INFO doing: localhost socket
+INFO doing: raise
+INFO doing: signals from outside
+PASS shift C: all 15 uses of the system worked, 0 did not
+PASS 3 of 3 signals handled, 0 with a wrong %fs
+PASS destructors at the end: thread-specific 1, C++ 1 (1 each expected)
+BEGIN 6 thread ends, shift A
+INFO 200 threads that end with %fs moved back
+PASS moved back: 200 of 200 good, 200 destructors ran
+INFO 5 different B, flexible memory 350208 -> 350208 KB
+INFO 200 threads that end with %fs still moved
+PASS still moved: 200 of 200 good, 200 destructors ran
+INFO 5 different B, flexible memory 350208 -> 350208 KB
+BEGIN 6 thread ends, shift B
+INFO 200 threads that end with %fs moved back
+PASS moved back: 200 of 200 good, 200 destructors ran
+INFO 5 different B, flexible memory 350208 -> 350208 KB
+INFO 200 threads that end with %fs still moved
+PASS still moved: 200 of 200 good, 200 destructors ran
+INFO 5 different B, flexible memory 350208 -> 350208 KB
+BEGIN 6 thread ends, shift C
+INFO 200 threads that end with %fs moved back
+PASS moved back: 200 of 200 good, 200 destructors ran
+INFO 5 different B, flexible memory 350208 -> 350208 KB
+INFO 200 threads that end with %fs still moved
+PASS still moved: 200 of 200 good, 200 destructors ran
+INFO 5 different B, flexible memory 350208 -> 350208 KB
+BEGIN 7 main thread, no shift
+INFO doing: clock
+INFO doing: busy loop
+INFO doing: sleep
+INFO doing: malloc
+INFO doing: mmap
+INFO doing: mutex, condition, rwlock
+INFO doing: file and errno
+INFO doing: printf
+INFO doing: thread
+INFO doing: thread-specific
+INFO doing: C++ thread_local
+INFO doing: modules
+INFO 2 modules, 'malloc' not found by name
+INFO doing: localhost socket
+INFO doing: raise
+INFO doing: signals from outside
+PASS main thread, no shift: all uses of the system worked, 0 did not (last: ending)
+PASS %fs is back at B
+BEGIN 7 main thread, shift A
+INFO doing: clock
+INFO doing: busy loop
+INFO doing: sleep
+INFO doing: malloc
+INFO doing: mmap
+INFO doing: mutex, condition, rwlock
+INFO doing: file and errno
+INFO doing: printf
+INFO doing: thread
+INFO doing: thread-specific
+INFO doing: C++ thread_local
+FAIL C++ thread_local: answer 1, guest's view wrong 0, thread mixed up 0
+INFO doing: modules
+INFO 2 modules, 'malloc' not found by name
+INFO doing: localhost socket
+INFO doing: raise
+INFO doing: signals from outside
+FAIL main thread, shift A: all uses of the system worked, 1 did not (last: ending)
+PASS %fs is back at B
+BEGIN 7 main thread, shift B
+INFO doing: clock
+INFO doing: busy loop
+INFO doing: sleep
+INFO doing: malloc
+INFO doing: mmap
+INFO doing: mutex, condition, rwlock
+INFO doing: file and errno
+INFO doing: printf
+INFO doing: thread
+INFO doing: thread-specific
+INFO doing: C++ thread_local
+FAIL C++ thread_local: answer 1, guest's view wrong 0, thread mixed up 0
+INFO doing: modules
+INFO 2 modules, 'malloc' not found by name
+INFO doing: localhost socket
+INFO doing: raise
+INFO doing: signals from outside
+FAIL main thread, shift B: all uses of the system worked, 1 did not (last: ending)
+PASS %fs is back at B
+BEGIN 7 main thread, shift C
+INFO doing: clock
+INFO doing: busy loop
+INFO doing: sleep
+INFO doing: malloc
+INFO doing: mmap
+INFO doing: mutex, condition, rwlock
+INFO doing: file and errno
+INFO doing: printf
+INFO doing: thread
+INFO doing: thread-specific
+INFO doing: C++ thread_local
+FAIL C++ thread_local: answer 1, guest's view wrong 0, thread mixed up 0
+INFO doing: modules
+INFO 2 modules, 'malloc' not found by name
+INFO doing: localhost socket
+INFO doing: raise
+INFO doing: signals from outside
+FAIL main thread, shift C: all uses of the system worked, 1 did not (last: ending)
+PASS %fs is back at B
+BEGIN 8 load, shift A
+PASS 16 threads: 711955 rounds, 0 with a wrong %fs or block, 0 threads failed
+PASS 15456 signals sent, 15456 handled (some merge), 0 with a wrong %fs
+BEGIN 8 load, shift B
+PASS 16 threads: 711706 rounds, 0 with a wrong %fs or block, 0 threads failed
+PASS 15456 signals sent, 15456 handled (some merge), 0 with a wrong %fs
+BEGIN 8 load, shift C
+PASS 16 threads: 712007 rounds, 0 with a wrong %fs or block, 0 threads failed
+PASS 15472 signals sent, 15472 handled (some merge), 0 with a wrong %fs
+BEGIN 9 guest code, shift A
+PASS thread 0: guest code with canary, block, slot and callback, 50000 rounds, 0 wrong
+PASS thread 1: guest code with canary, block, slot and callback, 50000 rounds, 0 wrong
+BEGIN 9 guest code, shift B
+PASS thread 0: guest code with canary, block, slot and callback, 50000 rounds, 0 wrong
+PASS thread 1: guest code with canary, block, slot and callback, 50000 rounds, 0 wrong
+BEGIN 9 guest code, shift C
+PASS thread 0: guest code with canary, block, slot and callback, 50000 rounds, 0 wrong
+PASS thread 1: guest code with canary, block, slot and callback, 50000 rounds, 0 wrong
+BEGIN 10 cost
+PASS setting %fs costs 1208 ns, asking for it 858 ns
+BEGIN 10 threads at once
+INFO 200 threads at once (tried 200, error 0), 117 KB of flexible memory each; free after: 325632 of 349184 KB
+SKIP 11 faults on purpose: an earlier run ended inside it (crash, or closed there)
+PASS at the end the main thread's block is still as written
+DONE RS3N TLS probe: 88 passed, 9 failed. Log in /data

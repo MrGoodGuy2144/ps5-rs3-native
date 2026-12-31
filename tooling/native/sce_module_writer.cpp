@@ -882,8 +882,16 @@ Bytes write_executable(const Image &image, std::span<const Stub> stubs, const Op
         eh_header != nullptr ? eh_header->file_offset : section(image, ".eh_frame").file_offset;
     const std::uint64_t data_file = dynamic_source.file_offset;
     const std::uint64_t data_file_size = std::max<std::uint64_t>(8, data_stored_end - data_start);
-    const std::uint64_t tls_file = tls_start == 0 ? relro_file + (relro_end - relro_start)
-                                                  : relro_file + (tls_start - relro_start);
+    // A block with only .tbss stores nothing: no file size, and its own place in the data segment
+    // as the offset, so that offset and address agree modulo the alignment.
+    const bool tls_stored = tls_file_end > tls_start;
+    const std::uint64_t tls_file = tls_stored ? relro_file + (tls_start - relro_start)
+                                              : data_file + (tls_start - data_start);
+    const std::uint64_t tls_file_size = tls_stored ? tls_file_end - tls_start : 0;
+    require(tls_start == 0 || (tls_start >= data_start && tls_file <= output.size() &&
+                               tls_file_size <= output.size() - tls_file &&
+                               tls_start % tls_alignment == 0 && tls_file % tls_alignment == 0),
+            "TLS block has an invalid address or file offset");
     const std::uint64_t eh_address = eh_header == nullptr ? ro_start : eh_header->address;
     const std::uint64_t eh_file = eh_header == nullptr ? ro_file : eh_header->file_offset;
     const std::uint64_t eh_size = eh_header == nullptr ? 0 : eh_header->size;
@@ -901,7 +909,7 @@ Bytes write_executable(const Image &image, std::span<const Stub> stubs, const Op
         {kProgramDynamic, kFlagRead | kFlagWrite, dynamic_file_at(dynamic_address), dynamic_address,
          dynamic.size(), dynamic.size(), 8},
         {kProgramTls, kFlagRead, tls_start == 0 ? relro_file : tls_file,
-         tls_start == 0 ? relro_start : tls_start, tls_start == 0 ? 0 : tls_file_end - tls_start,
+         tls_start == 0 ? relro_start : tls_start, tls_start == 0 ? 0 : tls_file_size,
          tls_start == 0 ? 0 : tls_memory_end - tls_start, tls_start == 0 ? 1 : tls_alignment},
         {kProgramGnuEhFrame, kFlagRead, eh_file, eh_address, eh_size, eh_size, 4},
         {kProgramLoad, 0, dynamic_file, dynamic_base, dynamic_end - dynamic_base,
