@@ -1,0 +1,96 @@
+From 83a8c41d2f879dfa933f5da40c54a8959cd478fa Mon Sep 17 00:00:00 2001
+From: MrGoodGuy2144 <58582841+MrGoodGuy2144@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 01:53:17 -0500
+Subject: [PATCH] Depth copies between images without a stencil part, and from
+ 4x to 4x on the GPU
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gallium/ps5/ps5_screen.c | 36 ++++++++++++++++++++++++++++++------
+ 1 file changed, 30 insertions(+), 6 deletions(-)
+
+diff --git a/src/gallium/ps5/ps5_screen.c b/src/gallium/ps5/ps5_screen.c
+index ca735d2..2c63c7d 100644
+--- a/src/gallium/ps5/ps5_screen.c
++++ b/src/gallium/ps5/ps5_screen.c
+@@ -5419,8 +5419,10 @@ ps5_resource_create_unlocked(struct pipe_screen *screen,
+        templ->format != PIPE_FORMAT_Z32_FLOAT_S8X24_UINT) {
+       if (!ps5_render_arena_allocate(ps5, resource, allocation_size,
+                                      allocation_alignment)) {
+-         printf("[ps5-gallium] shared-resource exhausted bytes=%zu alignment=%zu\n",
+-                allocation_size, allocation_alignment);
++         static unsigned shown; /* hundreds per frame otherwise */
++         if (__atomic_fetch_add(&shown, 1, __ATOMIC_RELAXED) < 8)
++            printf("[ps5-gallium] shared-resource exhausted bytes=%zu alignment=%zu\n",
++                   allocation_size, allocation_alignment);
+          /* The arena is an allocation fast path, not a resource-size limit.
+           * Fall through to the same checked direct allocation as staging/MSAA. */
+       } else {
+@@ -8650,7 +8652,7 @@ ps5_blit_gpu_draw(struct ps5_context *context, const struct pipe_blit_info *info
+    util_blitter_save_stencil_ref(blitter, &context->stencil_ref);
+    util_blitter_save_viewport(blitter, &context->viewport[0]);
+    util_blitter_save_scissor(blitter, &context->scissor[0]);
+-   util_blitter_save_sample_mask(blitter, context->sample_mask, 1);
++   util_blitter_save_sample_mask(blitter, context->sample_mask, context->min_samples);
+    util_blitter_save_framebuffer(blitter, &context->framebuffer);
+    util_blitter_save_fragment_sampler_states(blitter, PS5_MAX_TEXTURE_UNITS, context->samplers[1]);
+    util_blitter_save_fragment_sampler_views(blitter, PS5_MAX_TEXTURE_UNITS, context->sampler_views[1]);
+@@ -8672,8 +8674,8 @@ ps5_blit_gpu_draw(struct ps5_context *context, const struct pipe_blit_info *info
+       context->last_draw_status = -30;
+    static unsigned shown; /* only for the log */
+    if (context->last_draw_status != 0 || shown < 12)
+-      printf("[ps5-gallium] blit-gpu mask=%x format=%u status=%d draws=%u size=%dx%d\n",
+-             info->mask, info->src.format, context->last_draw_status, context->draw_calls - draws_before,
++      printf("[ps5-gallium] blit-gpu mask=%x format=%u samples=%u/%u status=%d draws=%u size=%dx%d\n",
++             info->mask, info->src.format, info->src.resource->nr_samples, info->dst.resource->nr_samples, context->last_draw_status, context->draw_calls - draws_before,
+              info->dst.box.width, info->dst.box.height);
+    ++shown;
+    return true;
+@@ -8693,7 +8695,9 @@ ps5_resolve_gpu_depth(struct ps5_context *context, const struct pipe_blit_info *
+    const struct ps5_resource *dst = (const struct ps5_resource *)info->dst.resource;
+    const struct pipe_box *from = &info->src.box, *to = &info->dst.box;
+    if (src == dst || src->base.nr_samples != 4 || src->base.nr_storage_samples != 4 ||
+-       dst->base.nr_samples > 1 || dst->base.nr_storage_samples > 1 ||
++       /* to one sample, or sample by sample to another 4x buffer */
++       !((dst->base.nr_samples <= 1 && dst->base.nr_storage_samples <= 1) ||
++         (dst->base.nr_samples == 4 && dst->base.nr_storage_samples == 4 && !info->sample0_only)) ||
+        (src->base.format != PIPE_FORMAT_Z32_FLOAT && src->base.format != PIPE_FORMAT_Z32_FLOAT_S8X24_UINT) ||
+        dst->base.format != src->base.format || info->src.format != src->base.format ||
+        info->dst.format != dst->base.format ||
+@@ -8885,6 +8889,16 @@ ps5_blit(struct pipe_context *context, const struct pipe_blit_info *info)
+          (info->mask & PIPE_MASK_ZS) ? PS5_XFER_RESOLVE_CPU_DEPTH : PS5_XFER_RESOLVE_CPU_COLOR,
+    };
+ #endif
++   /* A part that one of the two images does not have is left out, not the whole copy. */
++   struct pipe_blit_info present;
++   if (info && (info->mask & PIPE_MASK_S) && info->src.resource && info->dst.resource &&
++       (info->src.format == PIPE_FORMAT_Z32_FLOAT || info->dst.format == PIPE_FORMAT_Z32_FLOAT)) {
++      present = *info;
++      present.mask &= ~PIPE_MASK_S;
++      if (!present.mask)
++         return;
++      info = &present;
++   }
+    /* u_blitter suspends query accounting; deferred slots retain that state. */
+    if (ps5_blit_gpu_color(ps5, info) || ps5_resolve_gpu_depth(ps5, info)) {
+ #ifdef PS5_TRANSFER_PROFILE
+@@ -15033,6 +15047,16 @@ ps5_clear(struct pipe_context *base, unsigned buffers,
+       if (!buffers || context->last_draw_status != 0)
+          return;
+    }
++   static unsigned cpu_clears; /* only for the log */
++   if (ps5_times_on && context && context->framebuffer.nr_cbufs && context->framebuffer.cbufs[0].texture &&
++       cpu_clears < 24) {
++      const struct pipe_surface *at = &context->framebuffer.cbufs[0];
++      ++cpu_clears;
++      printf("[ps5-gallium] clear on the CPU: buffers=%x mask=%x format=%u/%u size=%ux%u samples=%u targets=%u "
++             "level=%u layers=%u-%u scissor=%d\n", buffers, color_clear_mask, at->format, at->texture->format,
++             context->framebuffer.width, context->framebuffer.height, at->texture->nr_samples,
++             context->framebuffer.nr_cbufs, at->level, at->first_layer, at->last_layer, scissor_state != NULL);
++   }
+    /* GPU-only color clears stay ordered in the queue. CPU fallback writes
+     * must wait for any draw using the attachments they are about to modify. */
+    if (context)
+-- 
+2.98.0
+
