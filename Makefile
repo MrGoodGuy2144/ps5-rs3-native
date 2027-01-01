@@ -1,4 +1,5 @@
-# RS3 Native. "make app" builds dist/PPSA84173 and its ZIP, "make test" checks everything on this PC,
+# RS3 Native. "make app" builds dist/PPSA84173 and its ZIP, "make release" the download for players,
+# "make test" checks everything on this PC,
 # "make pc" builds the PC loader.
 SHELL := /bin/bash
 # ninja, if it is not installed: taken from this folder
@@ -16,7 +17,12 @@ export APP_INCLUDE_PATHS ?= src/loader src/ps5 third_party/mimalloc/include $(GL
 # The OpenGL driver, built by "make driver" (driver/README.md)
 export APP_OPENGL_SDK ?= $(GL_SDK)
 export APP_ASSETS ?= .local/assets
-.PHONY: app test pc check driver assets
+.PHONY: app test pc check driver assets release
+# The download for players: dist/RS3-Native-<version>-PS5.zip with the app folder in it, and its checksum
+release: app
+	@strings -a dist/PPSA84173/eboot.bin | grep -qF "$(CURDIR)" && { echo "this PC's folder names are in the app"; exit 1; } || true
+	v=$$(python3 -I -c 'import json;a=json.load(open("sce_sys/param.json"))["contentVersion"].split(".");print(f"{int(a[0])}.{int(a[1][:2])}.{int(a[1][2])}")') && \
+	  cd dist && cp PPSA84173.zip "RS3-Native-$$v-PS5.zip" && sha256sum "RS3-Native-$$v-PS5.zip" | tee "RS3-Native-$$v-PS5.zip.sha256"
 assets: driver
 	bash scripts/assets.sh
 driver:

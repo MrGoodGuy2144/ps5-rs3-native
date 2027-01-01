@@ -9,6 +9,9 @@ No Wine, no emulation, no PC needed while you play.</p>
 > Jagex account. I can't rule out that Jagex objects to this setup: use it at your own risk.
 > This repository contains no Jagex files and no sign-in data.
 
+**How to play:** you need a Jagex account and a PS5 that runs homebrew. [Install the app](#installing), start it and sign in. It gets
+the game from Jagex itself; no game files are in this repository or in the app. Made with help from AI tools (Claude).
+
 ## What works
 
 | | |
@@ -110,6 +113,7 @@ That needs the preparation in [driver/README.md](driver/README.md#building-aroun
 | Command | Does |
 |---|---|
 | `make app` | Builds the app for the PS5 |
+| `make release` | Also makes the download for players, `dist/RS3-Native-<version>-PS5.zip`, with its checksum |
 | `make test` | Runs all tests on the PC |
 | `make pc` | Builds the loader for the PC, to try things without a console |
 
