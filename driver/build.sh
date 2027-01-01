@@ -3,6 +3,7 @@
 # Builds the OpenGL driver for the app into .local/gl-sdk (ignored by git): the released ps5-opengl 1.0.5 SDK, its draw
 # path rebuilt with driver/patches, and its C library calls that need special care renamed to gldrv_* (egl_driver.c).
 # PGO=gen: with counters, and Mesa from .local/mesa/gen (driver/README.md); the app then writes driver-counts.bin.
+# PGO=use: built around those counts (.local/pgo/driver.profdata), with Mesa from .local/mesa/use.
 # usage: driver/build.sh   Needs the two folders named in driver/README.md.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd); cd "$root"
@@ -15,10 +16,13 @@ PGO=${PGO:-} own= pgo=()
 case $PGO in
   '') ;;
   gen) own=$root/.local/mesa/gen; pgo=(-fprofile-instr-generate) ;;
-  *) echo "PGO can only be gen" >&2; exit 2 ;;
+  use) own=$root/.local/mesa/use; profile=$root/.local/pgo/driver.profdata
+    [[ -f $profile ]] || { echo "no $profile; see driver/README.md" >&2; exit 2; }
+    pgo=("-fprofile-instr-use=$profile" -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date) ;;
+  *) echo "PGO can only be gen or use" >&2; exit 2 ;;
 esac
 [[ -z $own || -f $own/src/mesa/libmesa.a ]] || { echo "no Mesa in $own; see driver/README.md" >&2; exit 2; }
-want=$PGO$(cat driver/patches/*.patch driver/psbc/*.patch driver/build.sh | sha256sum | cut -c1-16)
+want=$PGO$(cat driver/patches/*.patch driver/psbc/*.patch driver/build.sh ${profile:+"$profile"} | sha256sum | cut -c1-16)
 [[ $(cat "$out/built" 2>/dev/null) != "$want" ]] || { echo "$out is up to date"; exit 0; }
 rm -rf "$src" "$out"
 git clone -q --no-checkout "$base" "$src" && git -C "$src" checkout -q -b app "$commit"

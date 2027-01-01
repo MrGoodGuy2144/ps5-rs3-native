@@ -46,4 +46,6 @@ up ends in our log.
    `-fprofile-instr-generate` added to the compiler flags in `build.ninja` (given to meson it spoils its checks).
 2. `PGO=gen make app`. This app is slower and writes `/data/rs3-native/driver-counts.bin` once a minute.
 3. `tools/console/profraw.py build/llvm-pie.elf driver-counts.bin x.profraw`, with the ELF of exactly that build, then
-   `llvm-profdata merge`. The step that uses the profile is not written yet.
+   `llvm-profdata merge -o .local/pgo/driver.profdata x.profraw`.
+4. Mesa again in `.local/mesa/use`, now with `-fprofile-instr-use=<that file> -Wno-profile-instr-unprofiled`, and
+   `PGO=use make app`.
