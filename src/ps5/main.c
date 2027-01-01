@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include "core_internal.h"
+#include "start_settings.h"
 #include "disk.h"
 #include "sce.h"
 #include "settings.h"
@@ -179,6 +180,7 @@ int main(void) {
   disk_start();
   if (g_debug) core_watch_start();
   char* argv[MAX_LINES + 2] = {GUEST_DIR "/client/rs2client"};
+  if (start_settings_renew(GUEST_DIR "/args.txt")) core_log_sync("the last start settings are used; old ones can end with \"this session has ended\"");
   lines = read_lines(GUEST_DIR "/args.txt", 1, &nargs);
   if (nargs > MAX_LINES) nargs = MAX_LINES;
   for (int i = 0; i < nargs; ++i) argv[i + 1] = lines[i];
