@@ -21,6 +21,9 @@ four objects that are rebuilt with `patches/` and `psbc/`:
   `src/ps5/egl_show.c`; `PS5_GLTHREAD_SHOW=0` switches it off), and the program no longer waits at lasting buffer maps with
   explicit flushes and at new vertex arrays.
 - `0019`: `0017` also for R11G11B10 and the other float formats the client's scene uses.
+- `0020`: buffers and textures deleted by other contexts go only after the picture being made is done (a queued call may still bind
+  them), a draw whose index buffer is missing is left out and logged, and Mesa's batch-wide locks are open while the GL thread shows
+  a picture or waits for another context.
 - `9001`: off-screen surfaces up to 3840x2160 in every screen mode, because the client's window is one (src/ps5/egl.c).
 
 `make driver` (build.sh) makes `.local/gl-sdk`, and `make app` does it when needed. It needs two things, by default links:

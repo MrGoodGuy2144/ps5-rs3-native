@@ -1,0 +1,225 @@
+From 6762e209fc2c2580925c184ee6dd025bf35e6ef6 Mon Sep 17 00:00:00 2001
+From: MrGoodGuy2144 <58582841+MrGoodGuy2144@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 03:11:00 -0500
+Subject: [PATCH] Deletions by other contexts wait for the picture; no crash
+ without an index buffer; locks open while showing
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/egl/ps5_glthread.h       | 128 ++++++++++++++++++++++++++++++++++-
+ src/gallium/ps5/ps5_screen.c |  11 +++
+ 2 files changed, 138 insertions(+), 1 deletion(-)
+
+diff --git a/src/egl/ps5_glthread.h b/src/egl/ps5_glthread.h
+index 17b11f5..9361907 100644
+--- a/src/egl/ps5_glthread.h
++++ b/src/egl/ps5_glthread.h
+@@ -176,10 +176,124 @@ ps5_gl_make_lasting(struct gl_context *ctx, const struct ps5_gl_job *job)
+    simple_mtx_unlock(&ps5_gl_lasting_mutex);
+ }
+ 
++/* A batch may run with the locks for all buffers and textures held. Not while
++ * another context works on this thread, or while this one waits for another. */
++static bool
++ps5_gl_open_locks(struct gl_context *ctx)
++{
++   if (!ctx->BufferObjectsLocked)
++      return false;
++   ctx->TexturesLocked = false;
++   simple_mtx_unlock(&ctx->Shared->TexMutex);
++   ctx->BufferObjectsLocked = false;
++   _mesa_HashUnlockMutex(&ctx->Shared->BufferObjects);
++   return true;
++}
++
++static void
++ps5_gl_close_locks(struct gl_context *ctx, bool opened)
++{
++   if (!opened)
++      return;
++   _mesa_HashLockMutex(&ctx->Shared->BufferObjects);
++   ctx->BufferObjectsLocked = true;
++   simple_mtx_lock(&ctx->Shared->TexMutex);
++   ctx->TexturesLocked = true;
++}
++
+ /* The context that shows pictures; the others keep waiting, because their
+  * buffers are for use elsewhere at once. */
+ static struct gl_context *ps5_gl_showing;
+ 
++/* ---- deletions by the other contexts ----
++ * A loading thread deletes a buffer or texture once the showing thread has made
++ * its last call with it. The GL thread may still have to run that call, and a
++ * name that is gone cannot be bound any more. So these deletions are kept until
++ * the picture of that moment is done; then the same context makes them, at its
++ * next deletion or fence. */
++enum { PS5_GL_KEPT = 8192 };
++struct ps5_gl_kept {
++   struct gl_context *ctx;
++   uint64_t picture;
++   GLuint name;
++   bool texture;
++};
++static struct ps5_gl_kept ps5_gl_keep[PS5_GL_KEPT];
++static unsigned ps5_gl_keep_count;
++static uint64_t ps5_gl_keep_total;
++static simple_mtx_t ps5_gl_keep_mutex = SIMPLE_MTX_INITIALIZER;
++static uint64_t ps5_gl_pictures_queued, ps5_gl_pictures_done;
++static _glptr_DeleteBuffers ps5_gl_queue_delete;
++static _glptr_DeleteTextures ps5_gl_queue_delete_textures;
++
++static void
++ps5_gl_delete_kept(struct gl_context *ctx)
++{
++   while (__atomic_load_n(&ps5_gl_keep_count, __ATOMIC_ACQUIRE)) {
++      GLuint names[2][64];
++      unsigned n[2] = {0, 0}, left = 0;
++      simple_mtx_lock(&ps5_gl_keep_mutex);
++      const uint64_t done = __atomic_load_n(&ps5_gl_pictures_done, __ATOMIC_ACQUIRE);
++      for (unsigned i = 0; i < ps5_gl_keep_count; ++i) {
++         const struct ps5_gl_kept *kept = &ps5_gl_keep[i];
++         if (kept->ctx == ctx && kept->picture <= done && n[kept->texture] < 64)
++            names[kept->texture][n[kept->texture]++] = kept->name;
++         else
++            ps5_gl_keep[left++] = *kept;
++      }
++      __atomic_store_n(&ps5_gl_keep_count, left, __ATOMIC_RELEASE);
++      simple_mtx_unlock(&ps5_gl_keep_mutex);
++      if (n[0])
++         ps5_gl_queue_delete(n[0], names[0]);
++      if (n[1])
++         ps5_gl_queue_delete_textures(n[1], names[1]);
++      if (n[0] < 64 && n[1] < 64)
++         return;
++   }
++}
++
++/* False: delete them now. */
++static bool
++ps5_gl_keep_names(struct gl_context *ctx, GLsizei n, const GLuint *names, bool texture)
++{
++   const struct gl_context *showing = __atomic_load_n(&ps5_gl_showing, __ATOMIC_ACQUIRE);
++   if (!showing || ctx == showing || ctx->Shared != showing->Shared || n <= 0 || !names)
++      return false;
++   ps5_gl_delete_kept(ctx);
++   simple_mtx_lock(&ps5_gl_keep_mutex);
++   const bool room = (unsigned)n <= PS5_GL_KEPT - ps5_gl_keep_count;
++   if (room) {
++      /* The picture being made now gets the next number. */
++      const uint64_t picture = __atomic_load_n(&ps5_gl_pictures_queued, __ATOMIC_ACQUIRE) + 1;
++      for (GLsizei i = 0; i < n; ++i)
++         ps5_gl_keep[ps5_gl_keep_count + i] = (struct ps5_gl_kept){ctx, picture, names[i], texture};
++      __atomic_store_n(&ps5_gl_keep_count, ps5_gl_keep_count + n, __ATOMIC_RELEASE);
++   }
++   const uint64_t before = ps5_gl_keep_total, after = ps5_gl_keep_total += n;
++   const unsigned waiting = ps5_gl_keep_count;
++   simple_mtx_unlock(&ps5_gl_keep_mutex);
++   if (!room || !before || before / 4096 != after / 4096)
++      printf("[ps5-egl] deletions by other contexts: %llu, waiting %u%s\n",
++             (unsigned long long)after, waiting, room ? "" : ", no room");
++   return room;
++}
++
++static void GLAPIENTRY
++ps5_gl_delete_buffers(GLsizei n, const GLuint *names)
++{
++   GET_CURRENT_CONTEXT(ctx);
++   if (!ps5_gl_keep_names(ctx, n, names, false))
++      ps5_gl_queue_delete(n, names);
++}
++
++static void GLAPIENTRY
++ps5_gl_delete_textures(GLsizei n, const GLuint *names)
++{
++   GET_CURRENT_CONTEXT(ctx);
++   if (!ps5_gl_keep_names(ctx, n, names, true))
++      ps5_gl_queue_delete_textures(n, names);
++}
++
+ /* For the log: maps without and with waiting, fences, framebuffer checks. */
+ uint64_t ps5_gl_thread_counts[4];
+ 
+@@ -213,7 +327,10 @@ ps5_gl_run_job(GLsync sync)
+    }
+    struct ps5_gl_job *job = (struct ps5_gl_job *)((uintptr_t)sync - 1);
+    if (job->run) {
++      const bool opened = ps5_gl_open_locks(ctx);
+       job->run(job->copy);
++      ps5_gl_close_locks(ctx, opened);
++      __atomic_fetch_add(&ps5_gl_pictures_done, 1, __ATOMIC_RELEASE);
+    } else if (job->copy) {
+       ps5_gl_make_lasting(ctx, job);
+    } else if (job->fence) {
+@@ -308,6 +425,8 @@ ps5_gl_fence(GLenum condition, GLbitfield flags)
+    GET_CURRENT_CONTEXT(ctx);
+    struct gl_sync_object *fence = NULL;
+    struct ps5_gl_job *job = NULL;
++   if (ctx != ps5_gl_showing)
++      ps5_gl_delete_kept(ctx);
+    if (condition == GL_SYNC_GPU_COMMANDS_COMPLETE && !flags &&
+        !posix_memalign((void **)&job, 64, sizeof(*job)))
+       fence = CALLOC_STRUCT(gl_sync_object);
+@@ -412,7 +531,9 @@ static void GLAPIENTRY
+ ps5_gl_run_server_wait(GLsync sync, GLbitfield flags, GLuint64 timeout)
+ {
+    GET_CURRENT_CONTEXT(ctx);
++   const bool opened = ps5_gl_open_locks(ctx);
+    ps5_gl_fill_fence(ctx, sync, UINT64_MAX);
++   ps5_gl_close_locks(ctx, opened);
+    _mesa_WaitSync(sync, flags, timeout);
+ }
+ 
+@@ -451,8 +572,9 @@ ps5_gl_run_later(struct gl_context *ctx, void (*run)(void *), void *data)
+        posix_memalign((void **)&job, 64, sizeof(*job)))
+       return false;
+    *job = (struct ps5_gl_job){.run = run, .copy = data};
+-   ps5_gl_showing = ctx;
++   __atomic_store_n(&ps5_gl_showing, ctx, __ATOMIC_RELEASE);
+    ps5_gl_queue_job(ctx, job);
++   __atomic_fetch_add(&ps5_gl_pictures_queued, 1, __ATOMIC_RELEASE);
+    _mesa_glthread_flush_batch(ctx);
+    return true;
+ }
+@@ -471,6 +593,8 @@ ps5_gl_thread_hooks(struct st_context *st)
+    }
+    ps5_gl_queue_unmap = GET_UnmapBuffer(ctx->MarshalExec);
+    ps5_gl_wait_arrays = GET_GenVertexArrays(ctx->MarshalExec);
++   ps5_gl_queue_delete = GET_DeleteBuffers(ctx->MarshalExec);
++   ps5_gl_queue_delete_textures = GET_DeleteTextures(ctx->MarshalExec);
+    if (GET_UnmapBuffer(ctx->Dispatch.Current) != ps5_gl_run_unmap) {
+       ps5_gl_real_unmap = GET_UnmapBuffer(ctx->Dispatch.Current);
+       ps5_gl_real_flush = GET_FlushMappedBufferRange(ctx->Dispatch.Current);
+@@ -488,6 +612,8 @@ ps5_gl_thread_hooks(struct st_context *st)
+    SET_MapBufferRange(ctx->MarshalExec, ps5_gl_map_range);
+    SET_UnmapBuffer(ctx->MarshalExec, ps5_gl_unmap);
+    SET_GenVertexArrays(ctx->MarshalExec, ps5_gl_give_arrays);
++   SET_DeleteBuffers(ctx->MarshalExec, ps5_gl_delete_buffers);
++   SET_DeleteTextures(ctx->MarshalExec, ps5_gl_delete_textures);
+    SET_FenceSync(ctx->MarshalExec, ps5_gl_fence);
+    SET_ClientWaitSync(ctx->MarshalExec, ps5_gl_wait_fence);
+    SET_GetSynciv(ctx->MarshalExec, ps5_gl_ask_fence);
+diff --git a/src/gallium/ps5/ps5_screen.c b/src/gallium/ps5/ps5_screen.c
+index 0608c1e..39ada94 100644
+--- a/src/gallium/ps5/ps5_screen.c
++++ b/src/gallium/ps5/ps5_screen.c
+@@ -14056,6 +14056,17 @@ ps5_draw_vbo(struct pipe_context *base, const struct pipe_draw_info *info,
+       context->last_draw_status = 0;
+       return;
+    }
++   /* No index buffer, and the "pointer" is an offset into the missing one. */
++   if (info && info->index_size && info->has_user_indices && (uintptr_t)info->index.user < 0x10000) {
++      static unsigned missing;
++      const unsigned before = __atomic_fetch_add(&missing, 1, __ATOMIC_RELAXED);
++      if (!(before & (before + 1)))
++         printf("[ps5-gallium] draw without an index buffer left out: %u so far, mode=%u index=%u offset=%lx count=%u\n",
++                before + 1, info->mode, info->index_size, (unsigned long)(uintptr_t)info->index.user,
++                draws && num_draws ? draws[0].count : 0);
++      context->last_draw_status = 0;
++      return;
++   }
+ 
+    if (info && info->mode == MESA_PRIM_PATCHES && context->tes && !context->tcs) {
+       if (!ps5_prepare_default_tcs(context)) {
+-- 
+2.98.0
+
