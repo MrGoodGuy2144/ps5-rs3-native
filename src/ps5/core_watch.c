@@ -19,6 +19,7 @@ static struct guest_thread* g_watched[MOST];
 static pthread_mutex_t g_list = PTHREAD_MUTEX_INITIALIZER;
 static struct { uint64_t rip, rsp, at[DEPTH]; int n; uint32_t ready; } g_note;
 struct guest_thread* core_draw_thread;
+void* core_gl_thread;
 unsigned core_frames; /* counted by egl_show.c */
 extern const char __rs3n_text_start[] __attribute__((weak)), __eh_frame_hdr_start[] __attribute__((weak));
 
@@ -88,7 +89,8 @@ static void report(void) {
 int scePthreadSetprio(pthread_t thread, int priority); /* 256 is the highest, 700 normal */
 #endif
 /* ---- profile: with RS3N_PROFILE=1, where the drawing and the main thread are, 100 times a second each. One line per
- * sample in profile.txt: d or m, then the place and its callers; a = app, r = the client, others as they are.
+ * sample in profile.txt: d or m (g: the graphics driver's second thread), then the place and its callers; a = app, r =
+ * the client, others as they are.
  * tools/console/profile.py turns it into a table. */
 static struct { uint64_t at[14]; int n; uint32_t ready; } g_sample;
 static void on_sample(int sig, siginfo_t* si, void* context) {
@@ -108,12 +110,13 @@ static void on_sample(int sig, siginfo_t* si, void* context) {
   __atomic_store_n(&g_sample.ready, 1, __ATOMIC_RELEASE);
   errno = saved;
 }
-static void sample(struct guest_thread* t, char kind) {
+static void sample(struct guest_thread* t, void* other, char kind) {
   char b[400];
   int e = 1, n = 0;
   pthread_mutex_lock(&g_list);
   g_sample.ready = 0;
   for (int i = 0; i < MOST; ++i) if (t && g_watched[i] == t) { e = pthread_kill((pthread_t)t->host_thread, SIGPROF); break; }
+  if (other) e = pthread_kill((pthread_t)other, SIGPROF);
   for (int k = 0; !e && k < 400 && !__atomic_load_n(&g_sample.ready, __ATOMIC_ACQUIRE); ++k) usleep(50);
   if (!e && __atomic_load_n(&g_sample.ready, __ATOMIC_ACQUIRE)) {
     b[n++] = kind;
@@ -134,11 +137,13 @@ static void* profile(void* unused) {
 #endif
   for (;;) {
     struct guest_thread *draw = __atomic_load_n(&core_draw_thread, __ATOMIC_ACQUIRE), *first = NULL;
-    usleep(5000);
-    sample(draw, 'd');
-    usleep(5000);
+    usleep(3300);
+    sample(draw, NULL, 'd');
+    usleep(3300);
+    sample(NULL, __atomic_load_n(&core_gl_thread, __ATOMIC_ACQUIRE), 'g');
+    usleep(3300);
     for (int i = 0; i < MOST && !first; ++i) { struct guest_thread* t = g_watched[i]; if (t && t->number == 1) first = t; }
-    if (first != draw) sample(first, 'm');
+    if (first != draw) sample(first, NULL, 'm');
   }
   return NULL;
 }

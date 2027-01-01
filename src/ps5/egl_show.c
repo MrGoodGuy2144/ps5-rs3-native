@@ -167,6 +167,7 @@ static void count_frame(EGLDisplay d, double drawn, double shown) {
     core_log("frames: %.1f per second, longest %.1f ms, showing takes %.2f ms, screen at %d Hz", frames * 1e3 / (shown - start), longest, waited / frames, egl_host_hz(d));
     egl_host_times(frames);
     egl_host_memory();
+    egl_host_try();
     start = shown;
     longest = waited = 0;
     frames = 0;
@@ -178,6 +179,7 @@ int egl_show(EGLDisplay d, const struct egl_surface* s, int* switched) {
   int visible[PS5_SDL_LAYERS], any = 0, ok = 0;
   double drawn = core_debug() ? now_ms() : 0;
   pthread_mutex_lock(&g_lock);
+  egl_host_gl_thread();
   ps5_sdl_cursor(&g.cursor);
   int pointer = g.cursor.visible && g.cursor.width > 0 && g.cursor.height > 0;
   for (int i = 0; i < PS5_SDL_LAYERS; ++i) any |= visible[i] = ps5_sdl_overlay(i, g.width, g.height, &layer[i]);

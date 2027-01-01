@@ -37,6 +37,7 @@ void* core_stub(const char* name, void* target);
 
 const char* core_getenv(const char* name); /* the program's environment */
 extern struct guest_thread* core_draw_thread; /* the one that shows the pictures */
+extern void* core_gl_thread; /* the graphics driver's second thread, a pthread_t or NULL */
 extern unsigned core_frames;               /* pictures shown */
 int core_debug(void);                      /* extra logging asked for in env.txt: RS3N_DEBUG=1 */
 

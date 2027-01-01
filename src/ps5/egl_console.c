@@ -98,6 +98,31 @@ void egl_host_times(int frames) {
   for (int i = 0; i < 4; ++i) m[i] = __atomic_exchange_n(&ps5_gl_thread_counts[i], 0, __ATOMIC_RELAXED);
   if (m[0] | m[1] | m[2] | m[3]) core_log("second driver thread, per frame: %.1f maps without waiting, %.1f with, %.1f fences, %.1f framebuffer checks", (double)m[0] / frames, (double)m[1] / frames, (double)m[2] / frames, (double)m[3] / frames);
 }
+/* ---- the driver's second thread: RS3N_TRY=1 gives it another place or priority every 10 s, to compare them in one run.
+ * The processor has two halves with a cache each: logical processors 0-7 and 8-15. ---- */
+void* ps5_opengl_worker(void);
+int scePthreadGetaffinity(pthread_t, uint64_t*);
+int scePthreadSetaffinity(pthread_t, uint64_t);
+int scePthreadGetprio(pthread_t, int*);
+int scePthreadSetprio(pthread_t, int);
+void egl_host_gl_thread(void) { if (core_debug()) __atomic_store_n(&core_gl_thread, ps5_opengl_worker(), __ATOMIC_RELEASE); }
+void egl_host_try(void) {
+  static const char* const name[4] = {"as the system does it", "first half", "second half", "as the system does it, high priority"};
+  static uint64_t all;
+  static int usual, step;
+  const char* wish = core_getenv("RS3N_TRY");
+  pthread_t t = (pthread_t)core_gl_thread;
+  if (!wish || *wish != '1' || !t) return;
+  if (!all) {
+    int a = scePthreadGetaffinity(t, &all), b = scePthreadGetprio(t, &usual);
+    core_log("try: the second thread may use processors %#lx, priority %d (results %#x %#x)", (unsigned long)all, usual, (unsigned)a, (unsigned)b);
+    if (a || b || !all) { all = 0; return; }
+  }
+  step = (step + 1) % 4;
+  uint64_t mask = step == 1 ? all & 0xff : step == 2 ? all & 0xff00 : all;
+  int a = mask ? scePthreadSetaffinity(t, mask) : -1, b = scePthreadSetprio(t, step == 3 ? 400 : usual);
+  core_log("try: next 10 s: %s (results %#x %#x)", name[step], (unsigned)a, (unsigned)b);
+}
 void egl_host_memory(void) {
   size_t ours, driver, all;
   core_direct_numbers(&ours, &driver, &all);

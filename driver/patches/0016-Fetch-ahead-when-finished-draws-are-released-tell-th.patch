@@ -1,0 +1,52 @@
+From e70256ff03207a7821480bb9dbb4b2305d57c6e5 Mon Sep 17 00:00:00 2001
+From: MrGoodGuy2144 <58582841+MrGoodGuy2144@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 02:34:33 -0500
+Subject: [PATCH] Fetch ahead when finished draws are released; tell the app
+ the GL thread
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/egl/ps5_egl.c            | 9 +++++++++
+ src/gallium/ps5/ps5_screen.c | 6 ++++++
+ 2 files changed, 15 insertions(+)
+
+diff --git a/src/egl/ps5_egl.c b/src/egl/ps5_egl.c
+index cfcafbb..b40ef60 100644
+--- a/src/egl/ps5_egl.c
++++ b/src/egl/ps5_egl.c
+@@ -1262,6 +1262,15 @@ ps5_before_swap_flush(void *data)
+ #endif
+ }
+ 
++/* The GL thread of the current context, as a pthread_t; NULL without one. */
++void *ps5_opengl_worker(void);
++void *
++ps5_opengl_worker(void)
++{
++   struct gl_context *ctx = ps5_current_context ? ps5_current_context->st->ctx : NULL;
++   return ctx && ctx->GLThread.enabled ? (void *)ctx->GLThread.queue.threads[0] : NULL;
++}
++
+ EGLAPI EGLBoolean EGLAPIENTRY
+ eglSwapBuffers(EGLDisplay display, EGLSurface surface_handle)
+ {
+diff --git a/src/gallium/ps5/ps5_screen.c b/src/gallium/ps5/ps5_screen.c
+index 510218f..dd3aef2 100644
+--- a/src/gallium/ps5/ps5_screen.c
++++ b/src/gallium/ps5/ps5_screen.c
+@@ -12893,6 +12893,12 @@ ps5_deferred_batch_release(struct ps5_deferred_batch *batch)
+    printf("[ps5-deferred-batch] draws=%u result=0\n", batch->count);
+ #endif
+    for (unsigned slot = 0; slot < batch->count; ++slot) {
++      /* Their counts left the caches while the GPU was drawing. */
++      if (slot + 2 < batch->count) {
++         const struct ps5_deferred_slot *later = &batch->slots[slot + 2];
++         for (unsigned i = 0; i < later->retained_count; ++i)
++            __builtin_prefetch(later->retained[i], 1);
++      }
+       if (batch->slots[slot].occlusion_query &&
+           !ps5_collect_occlusion_query_resource(
+              batch->slots[slot].occlusion_query,
+-- 
+2.98.0
+

@@ -23,6 +23,8 @@ void egl_host_memory(void) {}
 void egl_host_times(int frames) { (void)frames; }
 struct guest_thread* core_draw_thread;
 void egl_host_settings(void) {}
+void egl_host_gl_thread(void) {}
+void egl_host_try(void) {}
 void egl_host_save_shader(unsigned program, unsigned type, const char* text, size_t size) { (void)program; (void)type; (void)text; (void)size; }
 
 void core_log(const char* f, ...) { if (getenv("SHOW")) { va_list a; va_start(a, f); vfprintf(stderr, f, a); fputc('\n', stderr); va_end(a); } }
