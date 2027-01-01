@@ -33,6 +33,7 @@ void core_direct_numbers(size_t* ours, size_t* driver, size_t* all);
 int core_heap_owns(const void* p); /* 1: from ps5_malloc and friends */
 int core_direct_unmap(void* base, size_t bytes); /* only a whole block from core_direct_map */
 void core_counts_start(void);
+int core_main_alone(int alone); /* core_watch.c */
 int core_direct_block(int i, const uint8_t** base, size_t* size, const char** what); /* 0: no more */
 int core_direct_hold(const void* p, size_t bytes); /* 1: these bytes stay readable until core_direct_release() */
 void core_direct_release(void);

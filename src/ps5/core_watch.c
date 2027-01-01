@@ -23,9 +23,40 @@ void* core_gl_thread;
 unsigned core_frames; /* counted by egl_show.c */
 extern const char __rs3n_text_start[] __attribute__((weak)), __eh_frame_hdr_start[] __attribute__((weak));
 
+/* The client's main thread limits the pictures per second where much is to be seen. It can have a whole core: logical
+ * processors 4 and 5 are the two halves of one, and every other thread of the client then stays off them. */
+#ifdef __linux__
+static int place(void* thread, int first) { (void)thread; (void)first; return 0; }
+#else
+int scePthreadGetaffinity(pthread_t, uint64_t*);
+int scePthreadSetaffinity(pthread_t, uint64_t);
+enum { MAIN_CORE = 0x30 };
+static uint64_t g_all;
+static int g_alone;
+static int place(void* thread, int first) {
+  return scePthreadSetaffinity((pthread_t)thread, !g_alone ? g_all : first ? g_all & MAIN_CORE : g_all & ~(uint64_t)MAIN_CORE);
+}
+int core_main_alone(int alone) {
+  int bad = 0;
+  pthread_mutex_lock(&g_list);
+  for (int i = 0; i < MOST && !g_all; ++i) if (g_watched[i] && scePthreadGetaffinity((pthread_t)g_watched[i]->host_thread, &g_all)) g_all = 0;
+  if ((g_all & MAIN_CORE) != MAIN_CORE || !(g_all & ~(uint64_t)MAIN_CORE)) bad = -1;
+  else {
+    g_alone = alone;
+    for (int i = 0; i < MOST; ++i) if (g_watched[i]) bad += !!place(g_watched[i]->host_thread, g_watched[i]->number == 1);
+  }
+  pthread_mutex_unlock(&g_list);
+  return bad; /* threads that stayed where they were, or -1 */
+}
+#endif
+
 void core_watch_add(struct guest_thread* t) {
   t->host_thread = (void*)pthread_self();
   pthread_mutex_lock(&g_list);
+#ifndef __linux__
+  if (g_alone)
+#endif
+    place(t->host_thread, t->number == 1);
   for (int i = 0; i < MOST; ++i) if (!g_watched[i]) { g_watched[i] = t; break; }
   pthread_mutex_unlock(&g_list);
 }

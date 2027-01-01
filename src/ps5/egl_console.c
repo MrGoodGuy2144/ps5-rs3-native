@@ -103,7 +103,7 @@ void egl_host_times(int frames) {
   for (int i = 0; i < 4; ++i) m[i] = __atomic_exchange_n(&ps5_gl_thread_counts[i], 0, __ATOMIC_RELAXED);
   if (m[0] | m[1] | m[2] | m[3]) core_log("second driver thread, per frame: %.1f maps without waiting, %.1f with, %.1f fences, %.1f framebuffer checks", (double)m[0] / frames, (double)m[1] / frames, (double)m[2] / frames, (double)m[3] / frames);
 }
-/* ---- the driver's second thread: RS3N_TRY=1 gives it another place or priority every 10 s, to compare them in one run.
+/* ---- the driver's second thread: RS3N_TRY=1 gives it another place or priority every 10 s, to compare them in one run (2: the main thread).
  * The processor has two halves with a cache each: logical processors 0-7 and 8-15. ---- */
 void* ps5_opengl_worker(void);
 int scePthreadGetaffinity(pthread_t, uint64_t*);
@@ -148,6 +148,12 @@ void egl_host_try(void) {
     int a = scePthreadGetaffinity(t, &all), b = scePthreadGetprio(t, &usual);
     core_log("try: the second thread may use processors %#lx, priority %d (results %#x %#x)", (unsigned long)all, usual, (unsigned)a, (unsigned)b);
     if (a || b || !all) { all = 0; return; }
+  }
+  if (wish && *wish == '2') { /* the client's main thread with a core of its own, every other 10 s */
+    static int alone;
+    alone = !alone;
+    int bad = core_main_alone(alone);
+    core_log("try: next 10 s: main thread %s (%d threads refused)", alone ? "has a core of its own" : "as the system does it", bad);
   }
   if (!wish || *wish != '1') { /* the second half was 3 % faster */
     static pthread_t placed;
