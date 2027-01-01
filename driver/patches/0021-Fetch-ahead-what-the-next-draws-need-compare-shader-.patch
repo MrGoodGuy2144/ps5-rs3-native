@@ -1,0 +1,430 @@
+From b780e7dbfb1ae69f38585d0c19273e55f53f5c11 Mon Sep 17 00:00:00 2001
+From: MrGoodGuy2144 <58582841+MrGoodGuy2144@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 03:30:50 -0500
+Subject: [PATCH] Fetch ahead what the next draws need; compare shader packages
+ once; find lasting maps directly
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/egl/ps5_egl.c                     |   1 +
+ src/egl/ps5_glthread.h                | 186 +++++++++++++++++++++++++-
+ src/gallium/ps5/ps5_screen.c          |  28 +++-
+ src/platform/ps5_agc_native_runtime.c |  26 +++-
+ src/platform/ps5_fast.h               |   4 +-
+ 5 files changed, 234 insertions(+), 11 deletions(-)
+
+diff --git a/src/egl/ps5_egl.c b/src/egl/ps5_egl.c
+index 079e46c..88d6072 100644
+--- a/src/egl/ps5_egl.c
++++ b/src/egl/ps5_egl.c
+@@ -24,6 +24,7 @@
+ #include "util/u_atomic.h"
+ #include "util/u_inlines.h"
+ #include "util/simple_mtx.h"
++#include "ps5_fast.h"
+ #include "ps5_glthread.h"
+ 
+ #define PS5_EGL_CONTEXT_MAGIC UINT32_C(0x50454358)
+diff --git a/src/egl/ps5_glthread.h b/src/egl/ps5_glthread.h
+index 9361907..a4b5169 100644
+--- a/src/egl/ps5_glthread.h
++++ b/src/egl/ps5_glthread.h
+@@ -29,11 +29,12 @@
+ #include "util/set.h"
+ #include "util/u_memory.h"
+ 
+-enum { PS5_GL_MAP_MOST = 4 << 20, PS5_GL_MAPS = 4, PS5_GL_FENCE_READY = 1, PS5_GL_FENCE_QUEUED = 2, PS5_GL_REAL_CHECKS = 300, PS5_GL_NAMES = 128, PS5_GL_LASTING = 256 };
++enum { PS5_GL_MAP_MOST = 4 << 20, PS5_GL_MAPS = 4, PS5_GL_FENCE_READY = 1, PS5_GL_FENCE_QUEUED = 2, PS5_GL_REAL_CHECKS = 300, PS5_GL_NAMES = 128, PS5_GL_LASTING = 4096 };
+ 
+ struct ps5_gl_job {
+    struct gl_sync_object *fence; /* else one of the next two, else a map */
+    void (*run)(void *);
++   uint64_t notes[2]; /* with `run`: names noted before it */
+    void *copy; /* of a lasting map, or what `run` gets */
+    GLenum target;
+    GLbitfield access;
+@@ -75,7 +76,7 @@ static unsigned ps5_gl_lasting_count;
+ static struct ps5_gl_lasting **
+ ps5_gl_find_lasting(const void *real) /* with the mutex */
+ {
+-   struct ps5_gl_lasting **at = &ps5_gl_lastings[((uintptr_t)real >> 8 ^ (uintptr_t)real >> 16) % PS5_GL_LASTING];
++   struct ps5_gl_lasting **at = &ps5_gl_lastings[((uint64_t)(uintptr_t)real >> 4) * UINT64_C(0x9e3779b97f4a7c15) >> 52];
+    while (*at && (*at)->real != real)
+       at = &(*at)->next;
+    return at;
+@@ -294,6 +295,8 @@ ps5_gl_delete_textures(GLsizei n, const GLuint *names)
+       ps5_gl_queue_delete_textures(n, names);
+ }
+ 
++static void ps5_gl_follow_notes(const uint64_t written[2]);
++
+ /* For the log: maps without and with waiting, fences, framebuffer checks. */
+ uint64_t ps5_gl_thread_counts[4];
+ 
+@@ -330,6 +333,7 @@ ps5_gl_run_job(GLsync sync)
+       const bool opened = ps5_gl_open_locks(ctx);
+       job->run(job->copy);
+       ps5_gl_close_locks(ctx, opened);
++      ps5_gl_follow_notes(job->notes);
+       __atomic_fetch_add(&ps5_gl_pictures_done, 1, __ATOMIC_RELEASE);
+    } else if (job->copy) {
+       ps5_gl_make_lasting(ctx, job);
+@@ -537,6 +541,161 @@ ps5_gl_run_server_wait(GLsync sync, GLbitfield flags, GLuint64 timeout)
+    _mesa_WaitSync(sync, flags, timeout);
+ }
+ 
++/* ---- fetching ahead ----
++ * Every draw of the client has its own vertex array and buffers, which left the
++ * caches a picture ago. The program's thread notes the names it binds, and the GL
++ * thread, when it binds one, fetches a part of each of the next few. The order of
++ * the notes is that of the calls; each picture's job says where its notes end. */
++enum { PS5_GL_NOTES = 16384 };
++struct ps5_gl_notes {
++   GLuint names[PS5_GL_NOTES];
++   uint64_t written __attribute__((aligned(64)));
++   uint64_t read __attribute__((aligned(64))); /* only the GL thread's */
++};
++static struct ps5_gl_notes ps5_gl_arrays_noted, ps5_gl_ranges_noted;
++static bool ps5_gl_notes_used; /* only the GL thread's */
++static _glptr_BindVertexArray ps5_gl_queue_bind_array, ps5_gl_real_bind_array;
++static _glptr_BindBufferRange ps5_gl_queue_bind_range, ps5_gl_real_bind_range;
++
++static inline void
++ps5_gl_note(struct ps5_gl_notes *notes, GLuint name)
++{
++   const uint64_t at = notes->written;
++   __atomic_store_n(&notes->names[at % PS5_GL_NOTES], name, __ATOMIC_RELAXED);
++   __atomic_store_n(&notes->written, at + 1, __ATOMIC_RELEASE);
++}
++
++/* The name `ahead` calls after this one, 0 if it is not known yet. */
++static inline GLuint
++ps5_gl_noted(const struct ps5_gl_notes *notes, uint64_t written, unsigned ahead)
++{
++   const uint64_t at = notes->read + ahead;
++   return at < written ? __atomic_load_n(&notes->names[at % PS5_GL_NOTES], __ATOMIC_RELAXED) : 0;
++}
++
++static inline void
++ps5_gl_fetch_resource(const struct pipe_resource *resource)
++{
++   if (!resource)
++      return;
++   __builtin_prefetch(resource, 1); /* its count */
++   __builtin_prefetch((const char *)resource + 0x40);
++   __builtin_prefetch((const char *)resource + 0x80);
++   __builtin_prefetch((const char *)resource + 0xc0);
++}
++
++static inline struct gl_vertex_array_object *
++ps5_gl_noted_array(struct gl_context *ctx, uint64_t written, unsigned ahead)
++{
++   const GLuint name = ps5_gl_noted(&ps5_gl_arrays_noted, written, ahead);
++   return name ? _mesa_HashLookupLocked(&ctx->Array.Objects, name) : NULL;
++}
++
++/* Each step reads only what the step before, one draw earlier, has fetched. An
++ * array keeps its buffers, and a buffer's resource is only fetched, not read. */
++static void
++ps5_gl_fetch_arrays(struct gl_context *ctx)
++{
++   const uint64_t written = __atomic_load_n(&ps5_gl_arrays_noted.written, __ATOMIC_ACQUIRE);
++   struct gl_vertex_array_object *vao = ps5_gl_noted_array(ctx, written, 6);
++   if (vao) {
++      __builtin_prefetch(vao, 1);
++      __builtin_prefetch(&vao->VertexAttribBufferMask);
++      __builtin_prefetch(&vao->IndexBufferObj);
++   }
++   if ((vao = ps5_gl_noted_array(ctx, written, 5))) {
++      for (GLbitfield mask = vao->Enabled; mask;) {
++         const unsigned i = u_bit_scan(&mask);
++         __builtin_prefetch(&vao->VertexAttrib[i], 1);
++         __builtin_prefetch(&vao->BufferBinding[i], 1);
++      }
++      if (vao->IndexBufferObj) {
++         __builtin_prefetch(vao->IndexBufferObj);
++         __builtin_prefetch(&vao->IndexBufferObj->Size);
++      }
++   }
++   if ((vao = ps5_gl_noted_array(ctx, written, 4))) {
++      const struct gl_buffer_object *last = NULL;
++      for (GLbitfield mask = vao->Enabled; mask;) {
++         const unsigned i = u_bit_scan(&mask);
++         const struct gl_vertex_buffer_binding *binding = &vao->BufferBinding[vao->VertexAttrib[i].BufferBindingIndex];
++         if (binding->BufferObj && binding->BufferObj != last) {
++            last = binding->BufferObj;
++            __builtin_prefetch(last);
++            __builtin_prefetch(&last->buffer);
++         }
++      }
++      if (vao->IndexBufferObj)
++         ps5_gl_fetch_resource(vao->IndexBufferObj->buffer);
++   }
++   if ((vao = ps5_gl_noted_array(ctx, written, 3))) {
++      const struct gl_buffer_object *last = NULL;
++      for (GLbitfield mask = vao->Enabled; mask;) {
++         const unsigned i = u_bit_scan(&mask);
++         const struct gl_vertex_buffer_binding *binding = &vao->BufferBinding[vao->VertexAttrib[i].BufferBindingIndex];
++         if (binding->BufferObj && binding->BufferObj != last) {
++            last = binding->BufferObj;
++            ps5_gl_fetch_resource(last->buffer);
++         }
++      }
++   }
++}
++
++static void GLAPIENTRY
++ps5_gl_note_array(GLuint name)
++{
++   GET_CURRENT_CONTEXT(ctx);
++   if (ctx == ps5_gl_showing)
++      ps5_gl_note(&ps5_gl_arrays_noted, name);
++   ps5_gl_queue_bind_array(name);
++}
++
++static void GLAPIENTRY
++ps5_gl_run_bind_array(GLuint name)
++{
++   GET_CURRENT_CONTEXT(ctx);
++   if (ps5_gl_notes_used && ctx == ps5_gl_showing) {
++      ps5_gl_fetch_arrays(ctx);
++      ++ps5_gl_arrays_noted.read;
++   }
++   ps5_gl_real_bind_array(name);
++}
++
++static void GLAPIENTRY
++ps5_gl_note_range(GLenum target, GLuint index, GLuint buffer, GLintptr offset, GLsizeiptr size)
++{
++   GET_CURRENT_CONTEXT(ctx);
++   if (ctx == ps5_gl_showing)
++      ps5_gl_note(&ps5_gl_ranges_noted, buffer);
++   ps5_gl_queue_bind_range(target, index, buffer, offset, size);
++}
++
++static void GLAPIENTRY
++ps5_gl_run_bind_range(GLenum target, GLuint index, GLuint buffer, GLintptr offset, GLsizeiptr size)
++{
++   GET_CURRENT_CONTEXT(ctx);
++   if (ps5_gl_notes_used && ctx == ps5_gl_showing) {
++      const uint64_t written = __atomic_load_n(&ps5_gl_ranges_noted.written, __ATOMIC_ACQUIRE);
++      const GLuint far = ps5_gl_noted(&ps5_gl_ranges_noted, written, 10);
++      const GLuint near = ps5_gl_noted(&ps5_gl_ranges_noted, written, 5);
++      ++ps5_gl_ranges_noted.read;
++      if ((far && far != buffer) || (near && near != buffer)) {
++         /* With the lock, which keeps what is found from being deleted. */
++         _mesa_HashLockMaybeLocked(&ctx->Shared->BufferObjects, ctx->BufferObjectsLocked);
++         const struct gl_buffer_object *object = far ? _mesa_HashLookupLocked(&ctx->Shared->BufferObjects, far) : NULL;
++         if (object) {
++            __builtin_prefetch(object);
++            __builtin_prefetch(&object->Size);
++         }
++         object = near ? _mesa_HashLookupLocked(&ctx->Shared->BufferObjects, near) : NULL;
++         if (object)
++            ps5_gl_fetch_resource(object->buffer);
++         _mesa_HashUnlockMaybeLocked(&ctx->Shared->BufferObjects, ctx->BufferObjectsLocked);
++      }
++   }
++   ps5_gl_real_bind_range(target, index, buffer, offset, size);
++}
++
+ static _glptr_GenVertexArrays ps5_gl_wait_arrays;
+ static void GLAPIENTRY
+ ps5_gl_give_arrays(GLsizei n, GLuint *names)
+@@ -562,6 +721,14 @@ ps5_gl_give_arrays(GLsizei n, GLuint *names)
+    }
+ }
+ 
++static void
++ps5_gl_follow_notes(const uint64_t written[2])
++{
++   ps5_gl_arrays_noted.read = written[0];
++   ps5_gl_ranges_noted.read = written[1];
++   ps5_gl_notes_used = true;
++}
++
+ /* Runs `run` on the GL thread of the current context, after all calls so far.
+  * False: there is none, nothing was done. */
+ static bool
+@@ -571,7 +738,8 @@ ps5_gl_run_later(struct gl_context *ctx, void (*run)(void *), void *data)
+    if (!ctx->GLThread.enabled || GET_FenceSync(ctx->MarshalExec) != ps5_gl_fence ||
+        posix_memalign((void **)&job, 64, sizeof(*job)))
+       return false;
+-   *job = (struct ps5_gl_job){.run = run, .copy = data};
++   *job = (struct ps5_gl_job){.run = run, .copy = data,
++                              .notes = {ps5_gl_arrays_noted.written, ps5_gl_ranges_noted.written}};
+    __atomic_store_n(&ps5_gl_showing, ctx, __ATOMIC_RELEASE);
+    ps5_gl_queue_job(ctx, job);
+    __atomic_fetch_add(&ps5_gl_pictures_queued, 1, __ATOMIC_RELEASE);
+@@ -594,11 +762,15 @@ ps5_gl_thread_hooks(struct st_context *st)
+    ps5_gl_queue_unmap = GET_UnmapBuffer(ctx->MarshalExec);
+    ps5_gl_wait_arrays = GET_GenVertexArrays(ctx->MarshalExec);
+    ps5_gl_queue_delete = GET_DeleteBuffers(ctx->MarshalExec);
++   ps5_gl_queue_bind_array = GET_BindVertexArray(ctx->MarshalExec);
++   ps5_gl_queue_bind_range = GET_BindBufferRange(ctx->MarshalExec);
+    ps5_gl_queue_delete_textures = GET_DeleteTextures(ctx->MarshalExec);
+    if (GET_UnmapBuffer(ctx->Dispatch.Current) != ps5_gl_run_unmap) {
+       ps5_gl_real_unmap = GET_UnmapBuffer(ctx->Dispatch.Current);
+       ps5_gl_real_flush = GET_FlushMappedBufferRange(ctx->Dispatch.Current);
+       ps5_gl_real_delete = GET_DeleteBuffers(ctx->Dispatch.Current);
++      ps5_gl_real_bind_array = GET_BindVertexArray(ctx->Dispatch.Current);
++      ps5_gl_real_bind_range = GET_BindBufferRange(ctx->Dispatch.Current);
+    }
+    struct _glapi_table *const direct[] = {ctx->Dispatch.OutsideBeginEnd, ctx->Dispatch.Exec, ctx->Dispatch.Current};
+    for (unsigned i = 0; i < ARRAY_SIZE(direct); ++i)
+@@ -608,11 +780,19 @@ ps5_gl_thread_hooks(struct st_context *st)
+          SET_UnmapBuffer(direct[i], ps5_gl_run_unmap);
+          SET_FlushMappedBufferRange(direct[i], ps5_gl_run_flush);
+          SET_DeleteBuffers(direct[i], ps5_gl_run_delete);
++         if (PS5_FAST(AHEAD)) {
++            SET_BindVertexArray(direct[i], ps5_gl_run_bind_array);
++            SET_BindBufferRange(direct[i], ps5_gl_run_bind_range);
++         }
+       }
+    SET_MapBufferRange(ctx->MarshalExec, ps5_gl_map_range);
+    SET_UnmapBuffer(ctx->MarshalExec, ps5_gl_unmap);
+    SET_GenVertexArrays(ctx->MarshalExec, ps5_gl_give_arrays);
+    SET_DeleteBuffers(ctx->MarshalExec, ps5_gl_delete_buffers);
++   if (PS5_FAST(AHEAD)) {
++      SET_BindVertexArray(ctx->MarshalExec, ps5_gl_note_array);
++      SET_BindBufferRange(ctx->MarshalExec, ps5_gl_note_range);
++   }
+    SET_DeleteTextures(ctx->MarshalExec, ps5_gl_delete_textures);
+    SET_FenceSync(ctx->MarshalExec, ps5_gl_fence);
+    SET_ClientWaitSync(ctx->MarshalExec, ps5_gl_wait_fence);
+diff --git a/src/gallium/ps5/ps5_screen.c b/src/gallium/ps5/ps5_screen.c
+index 39ada94..ad91a1e 100644
+--- a/src/gallium/ps5/ps5_screen.c
++++ b/src/gallium/ps5/ps5_screen.c
+@@ -43,6 +43,16 @@ ps5_runtime_printf(const char *format, ...)
+ #include "psbc_compile.h"
+ #include "ps5_agc_package.h"
+ #include "ps5_fast.h"
++
++uint64_t ps5_package_builds;
++static int
++ps5_build_package(const PsbcShaderOutput *shader, uint32_t itemsize, uint8_t **package, size_t *size)
++{
++   const int status = ps5_agc_package_build(shader, itemsize, package, size);
++   __atomic_fetch_add(&ps5_package_builds, 1, __ATOMIC_RELEASE);
++   return status;
++}
++#define ps5_agc_package_build ps5_build_package
+ #include "ps5_tiling.h"
+ #include "ps5_profile_log.h"
+ #include "util/ralloc.h"
+@@ -12541,8 +12551,16 @@ ps5_descriptor_take(struct pipe_context *base, unsigned stage,
+                      const struct pipe_resource *templ)
+ {
+    struct ps5_context *context = (struct ps5_context *)base;
+-   for (unsigned i = 0; i < context->descriptor_cache_count[stage]; ++i) {
++   const unsigned count = context->descriptor_cache_count[stage];
++   for (unsigned n = 0; n < count; ++n) {
++      /* The youngest first: the others left the caches. */
++      const unsigned i = PS5_FAST(AHEAD) ? count - 1 - n : n;
+       struct pipe_resource *r = context->descriptor_cache[stage][i];
++      if (!n && count > 4 && PS5_FAST(AHEAD)) {
++         const char *later = (const char *)context->descriptor_cache[stage][count - 4];
++         for (unsigned at = 0; at < 0x100; at += 0x40)
++            __builtin_prefetch(later + at, 1);
++      }
+       if (r->width0 != templ->width0 || r->format != templ->format ||
+           r->bind != templ->bind || r->usage != templ->usage || r->flags != templ->flags)
+          continue;
+@@ -12900,6 +12918,14 @@ ps5_deferred_batch_release(struct ps5_deferred_batch *batch)
+          const struct ps5_deferred_slot *later = &batch->slots[slot + 2];
+          for (unsigned i = 0; i < later->retained_count; ++i)
+             __builtin_prefetch(later->retained[i], 1);
++         for (unsigned i = 0; i < ARRAY_SIZE(later->storage) && PS5_FAST(AHEAD); ++i)
++            __builtin_prefetch(later->storage[i], 1);
++      }
++      if (slot + 5 < batch->count && PS5_FAST(AHEAD)) {
++         const struct ps5_deferred_slot *later = &batch->slots[slot + 5];
++         for (unsigned at = 0; at < 0x100; at += 0x40)
++            __builtin_prefetch((const char *)later + at, 1);
++         __builtin_prefetch(&later->retained_count, 1);
+       }
+       if (batch->slots[slot].occlusion_query &&
+           !ps5_collect_occlusion_query_resource(
+diff --git a/src/platform/ps5_agc_native_runtime.c b/src/platform/ps5_agc_native_runtime.c
+index 49c9b80..a21774b 100644
+--- a/src/platform/ps5_agc_native_runtime.c
++++ b/src/platform/ps5_agc_native_runtime.c
+@@ -1118,7 +1118,23 @@ static struct runtime_shader_pair {
+     uint8_t *source, *memory;
+     int64_t direct;
+     void *vertex, *pixel;
++    uint64_t compared; /* ps5_package_builds when `source` was last compared */
+ } runtime_shader_pairs[2048];
++
++/* Whether the packages at the pair's addresses are still the ones it was made
++ * of. They never change in place, and other ones can only be at a freed address
++ * after another build. */
++static int runtime_shader_pair_same(struct runtime_shader_pair *pair)
++{
++    const uint64_t builds = __atomic_load_n(&ps5_package_builds, __ATOMIC_ACQUIRE);
++    if (PS5_FAST(AHEAD) && pair->compared == builds + 1)
++        return 1;
++    if (memcmp(pair->source, pair->vs_key, pair->vs_size) ||
++        memcmp(pair->source + pair->vs_size, pair->ps_key, pair->ps_size))
++        return 0;
++    pair->compared = builds + 1;
++    return 1;
++}
+ static struct runtime_shader_pair *runtime_shader_pair_hot[4096];
+ static unsigned runtime_shader_pair_count;
+ static size_t runtime_shader_pair_bytes;
+@@ -1203,8 +1219,7 @@ static struct runtime_shader_pair *runtime_shader_pair_get_unlocked(
+         hot->vs_size == runtime_vs_package_len &&
+         hot->ps_size == runtime_ps_package_len &&
+         hot->primitive == runtime_primitive_type &&
+-        !memcmp(hot->source, runtime_vs_package, hot->vs_size) &&
+-        !memcmp(hot->source + hot->vs_size, runtime_ps_package, hot->ps_size)) {
++        runtime_shader_pair_same(hot)) {
+         ++runtime_pair_hot_hits;
+         return hot;
+     }
+@@ -1213,8 +1228,7 @@ static struct runtime_shader_pair *runtime_shader_pair_get_unlocked(
+         if (p->vs_key == runtime_vs_package && p->ps_key == runtime_ps_package &&
+             p->vs_size == runtime_vs_package_len && p->ps_size == runtime_ps_package_len &&
+             p->primitive == runtime_primitive_type &&
+-            !memcmp(p->source, runtime_vs_package, p->vs_size) &&
+-            !memcmp(p->source + p->vs_size, runtime_ps_package, p->ps_size)) {
++            runtime_shader_pair_same(p)) {
+             runtime_shader_pair_hot[slot] = p;
+             ++runtime_pair_scan_hits;
+             return p; /* Byte comparison also covers freed/reused package addresses. */
+@@ -3887,8 +3901,8 @@ static int runtime_reuse_matches(void)
+         SAME(generic_scissor, viewport_count) && SAME(rasterizer_control, hs_rsrc2) &&
+         !memcmp(&runtime_reuse.backend, &ps5_agc_draw_state, sizeof(ps5_agc_draw_state)) &&
+         /* A package may be freed and its address used again. */
+-        !memcmp(pair->source, b->vs_package, pair->vs_size) &&
+-        !memcmp(pair->source + pair->vs_size, b->ps_package, pair->ps_size);
++        pair->vs_key == b->vs_package && pair->ps_key == b->ps_package &&
++        runtime_shader_pair_same((struct runtime_shader_pair *)pair);
+ #undef SAME
+ }
+ 
+diff --git a/src/platform/ps5_fast.h b/src/platform/ps5_fast.h
+index 76626d5..bb4b274 100644
+--- a/src/platform/ps5_fast.h
++++ b/src/platform/ps5_fast.h
+@@ -50,12 +50,14 @@ enum {
+     /* The GPU resolves 4x pictures of every filterable float and UNORM format,
+      * and 4x depth, instead of the CPU pixel by pixel. */
+     PS5_FAST_RESOLVE = 16384,
++    PS5_FAST_AHEAD = 32768, /* fetch what the next draws need; compare shader packages once */
+ };
+ #ifndef PS5_FAST_DEFAULT
+ #define PS5_FAST_DEFAULT (63u | PS5_FAST_GROUP | PS5_FAST_BC | PS5_FAST_LOCK | \
+-                          PS5_FAST_STORAGE | PS5_FAST_VERTEX | PS5_FAST_RESOLVE)
++                          PS5_FAST_STORAGE | PS5_FAST_VERTEX | PS5_FAST_RESOLVE | PS5_FAST_AHEAD)
+ #endif
+ extern unsigned ps5_fast;       /* the bits above */
++extern uint64_t ps5_package_builds; /* shader packages built so far */
+ extern unsigned ps5_fast_clwb;  /* 1 if chosen and the CPU has it */
+ extern void ps5_opengl_set_fast(unsigned bits); /* waits for the GPU first */
+ extern const char *ps5_opengl_patches(void);
+-- 
+2.98.0
+
