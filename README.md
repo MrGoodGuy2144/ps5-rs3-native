@@ -12,6 +12,15 @@ No Wine, no emulation, no PC needed while you play.</p>
 **How to play:** you need a Jagex account and a PS5 that runs homebrew. [Install the app](#installing), start it and sign in. It gets
 the game from Jagex itself; no game files are in this repository or in the app. Made with help from AI tools (Claude).
 
+## Screenshots
+
+Taken on a PS5. The character name is covered and the chat is cropped out. The game's graphics belong to Jagex.
+
+| | |
+|---|---|
+| ![The desert, with the FPS counter at 97](docs/pictures/desert.jpg) | ![A farm, with the FPS counter at 100](docs/pictures/farm.jpg) |
+| ![The app's own menu over the lobby](docs/pictures/menu.jpg) | ![The game's lobby](docs/pictures/lobby.jpg) |
+
 ## What works
 
 | | |
