@@ -53,25 +53,16 @@ To change buttons, edit `/data/rs3-native/pad-mapping.properties`; it is read wh
 
 ## Installing
 
-There is no download: you have to [build the app](#building) yourself. A fresh installation has not been tested from start
-to end, so expect to have to work some things out.
+There is no download yet: [build the app](#building) first, which makes `dist/PPSA84173`.
 
-1. Copy `dist/PPSA84173` to `/data/homebrew/` on the console, so that your homebrew loader shows it on the home screen.
-2. Create `/data/rs3-native` and copy these files into it:
+1. Copy the `PPSA84173` folder to `/data/homebrew/` on the console, so that your homebrew loader shows it on the home screen.
+   ShadowMountPlus is what was tested.
+2. Start the app and sign in. If Cloudflare checks whether you are human, **keep moving the mouse pointer until it has
+   finished**; otherwise it may take you for a bot and start over.
+3. The app restarts, downloads the client from Jagex (about 12 MB) and restarts again into the game. If it closes at one of
+   these points, start it once more.
 
-   | File | From |
-   |---|---|
-   | `client/lib/libcrypto.so.1.1`, `client/lib/libssl.so.1.1` | The `lib` folder of Jagex's Linux client package |
-   | `root/etc/ssl/certs/ca-certificates.crt` | Any current Linux system |
-   | `env.txt` | Make it yourself, with the two lines below |
-
-   ```
-   PS5GL_FAST=129983
-   PS5_GLTHREAD=1
-   ```
-
-   These two lines switch on the faster paths of the graphics driver.
-3. Start the app and sign in. It then downloads the client itself (about 12 MB) and restarts.
+Nothing else has to be copied. An `env.txt` in `/data/rs3-native` is only needed to change settings for testing.
 
 ## Sign-in and your data
 
@@ -86,7 +77,7 @@ to end, so expect to have to work some things out.
 
 | Problem | What to do |
 |---|---|
-| "Are you human?" seems stuck | Confirm it and wait; it can take half a minute |
+| The "Are you human?" check keeps starting over | Keep moving the mouse pointer until it has finished; it can take half a minute |
 | The app closes after the sign-in or an update | Start it once more |
 | A new version of the client does not start | Start the app again: it offers to go back to the version before |
 | A crash | Look at the end of `/data/rs3-native/log.txt`. `RS3N_DEBUG=1` in `env.txt` logs more |
@@ -126,7 +117,6 @@ Some tests need an unpacked copy of the client in `.local/app`.
 
 ## Not done yet
 
-- Downloading the two OpenSSL libraries automatically
 - Old RuneScape accounts
 - Tests on other consoles and firmware versions
 
@@ -137,7 +127,8 @@ Some tests need an unpacked copy of the client in `.local/app`.
 - [Mesa](https://mesa3d.org), on which the driver is based
 - syobon-action-ps5 by Andrei Kvapil: origin of `src/ps5/egl_tls.c`
 - [mimalloc](https://github.com/microsoft/mimalloc), [musl](https://musl.libc.org), [SQLite](https://sqlite.org),
-  [SDL](https://libsdl.org) (headers), zlib and the Noto Sans font
+  [SDL](https://libsdl.org) (headers), [OpenSSL](https://www.openssl.org), zlib, the Noto Sans font, and Mozilla's list of
+  certificate authorities from [curl](https://curl.se/docs/caextract.html)
 
 ## License
 

@@ -192,7 +192,10 @@ int signin(int had, void (*set)(const char* line)) {
   while (have != 1 || !g_characters) {
     struct page p = {.title = "Sign in to RuneScape", .footer = "Cross: sign in     Circle: quit", .choice = -1,
                      .line = {"Jagex's own sign-in page opens in the PS5's browser.", "This app never sees your password.", "",
-                              "If you are asked whether you are human, confirm it and wait:", "it can take half a minute.", "", g_why}, .lines = 7};
+                              "IMPORTANT: if Cloudflare checks whether you are human, keep",
+                              "moving the mouse pointer until it has finished.",
+                              "Otherwise it may take you for a bot and start over again and again.",
+                              "The check can take half a minute.", "", g_why}, .lines = 9};
     if (have == 1) snprintf(g_why, sizeof g_why, "This account has no character yet. Make one on Jagex's website first.");
     used_screen = 1;
     if (screen_open()) { core_notify("RuneScape needs you to sign in, but the screen cannot be opened."); return SIGNIN_LEAVE; }
