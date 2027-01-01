@@ -33,7 +33,11 @@ int main(void) {
   f = fopen64(path, "w"); for (int i = 0; i < 70000; ++i) b[i] = (char)(i * 7 + i / 256); T("large fwrite", fwrite(b, 1, 70000, f) == 70000 && fwrite(b, 1, 10, f) == 10 && !fclose(f));
   static char c[70010]; f = fopen64(path, "r"); T("large fread", fread(c, 1, 3, f) == 3 && fread(c + 3, 1, 70007, f) == 70007 && !memcmp(b, c, 70000)); fclose(f);
   f = fopen64(path, "w"); setvbuf(f, NULL, _IONBF, 0); fputs("now", f); FILE* g = fopen64(path, "r"); T("unbuffered", fgets(b, 10, g) && !strcmp(b, "now")); fclose(g); fclose(f);
-  f = fopen64(path, "w"); int fd = fileno(f); f = freopen64(path, "w", f); T("freopen", f && fileno(f) == fd); fclose(f);
+  f = fopen64(path, "w"); int fd = fileno(f); f = freopen64(path, "w", f); 
+#ifdef CONSOLE /* no dup2 there, so the number may change */
+  fd = f ? fileno(f) : 0;
+#endif
+  T("freopen", f && fileno(f) == fd); fclose(f);
   shared = fopen64(path, "w"); pthread_t t[4]; char* names[] = {"aaaa", "bbbb", "cccc", "dddd"};
   for (int i = 0; i < 4; ++i) pthread_create(&t[i], NULL, writer, names[i]); for (int i = 0; i < 4; ++i) pthread_join(t[i], NULL); fclose(shared);
   f = fopen64(path, "r"); int good = 0, mixed = 0; while (fgets(b, 100, f)) if (strlen(b) == 10 && !memcmp(b, b + 5, 4)) ++good; else ++mixed; fclose(f); T("four threads, whole lines", good == 8000 && !mixed);

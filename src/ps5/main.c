@@ -65,6 +65,7 @@ static int same_file(const char* a, const char* b) {
  *   +status=N   it must end with N instead of 0
  *   +crash      it must crash        +stop  it must be stopped by us
  *   +limit=N    seconds until it is given up (60)
+ *   +client     alone on the last line: then start the client
  *   +calls      notes every import call in tests/name.calls
  * If a test takes the whole app down, the next start goes on after it (running.txt). */
 #define RUNNING GUEST_DIR "/running.txt"
@@ -99,7 +100,7 @@ static void run_tests(char** lines, int n, int go_on) {
     char *argv[32], *save = NULL, *line = strdup(lines[i]);
     int argc = 0, status = 0, with_ssl = 0, native = 0, calls = 0, want_how = ENDED_NORMAL, want_status = 0, limit = 60, how, good;
     struct stat st;
-    if (!line || line[0] == '#') continue;
+    if (!line || line[0] == '#' || !strcmp(line, "+client")) continue;
     write_running(i, pass, fail);
     for (char* w = strtok_r(line, " \t", &save); w && argc < 31; w = strtok_r(NULL, " \t", &save)) {
       if (argc || *w != '+') argv[argc++] = w;
@@ -164,7 +165,8 @@ int main(void) {
   lines = read_lines(GUEST_DIR "/run-tests.txt", 0, &n);
   if (lines) {
     run_tests(lines, n, go_on);
-    for (;;) sleep(1); /* until closed from the PS menu */
+    for (; !n || strcmp(lines[n - 1], "+client");) sleep(1); /* until closed from the PS menu */
+    core_log_sync("now the client");
   }
 
   char* argv[MAX_LINES + 2] = {GUEST_DIR "/client/rs2client"};

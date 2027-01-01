@@ -305,6 +305,7 @@ static void setup(void)
     char path[256];
     snprintf(menu_path, sizeof(menu_path), "%s/menu.txt", con_data_dir());
     snprintf(path, sizeof(path), "%s/pad-mapping.properties", con_data_dir());
+    menu.settings.hz60 = 1; /* until somebody chooses: the console refused 120 Hz to this app (2026-12-31) */
     int result = game_menu_settings_load(&menu.settings, menu_path);
     atomic_store(&output_size, game_menu_window_size(&menu.settings));
     refresh_rate = menu.settings.hz60 ? 60 : 120;

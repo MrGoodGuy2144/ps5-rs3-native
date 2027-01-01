@@ -279,7 +279,9 @@ static void speed(void) { /* to stderr: the numbers differ */
   long long b = now(CLOCK_MONOTONIC), x = 0;
   for (int i = 0; i < 1000000; ++i) x += now(i & 1);
   long long c = now(CLOCK_MONOTONIC);
+#ifndef CONSOLE /* one file for both outputs there */
   fprintf(stderr, "lock+unlock %.1f ns, clock_gettime %.1f ns (%d)\n", (b - a) / 1e6, (c - b) / 1e6, (int)(x & 1));
+#endif
   CHECK("lock+unlock and clock_gettime under 1000 ns each", b - a < 1000000000 && c - b < 1000000000);
 }
 

@@ -21,7 +21,7 @@ if [[ ${1:-} == --all ]]; then
     n=$(basename "${p%.*}"); t=$out/tests/$n
     if [[ $p == *.cpp ]]; then g++ -O1 -fPIC -pie -rdynamic -Wl,-z,now -Wl,-z,nopack-relative-relocs,-z,max-page-size=0x4000 -w -DCONSOLE -static-libstdc++ -static-libgcc -o "$t" "$p" -lpthread
     else gcc -O1 -fPIC -pie -rdynamic -Wl,-z,now -Wl,-z,nopack-relative-relocs,-z,max-page-size=0x4000 -w -DCONSOLE -Dlongjmp=_longjmp -o "$t" "$p" tests/console/extra.c -lpthread -lm; fi
-    (cd "$out/tests" && timeout 20 "./$n" one "two words" >"$n.expected" 2>/dev/null) || { echo "$n fails on the PC"; exit 1; }
+    (cd "$out/tests" && timeout 20 "./$n" one two words >"$n.expected" 2>/dev/null) || { echo "$n fails on the PC"; exit 1; }
     echo "$n one two words" >>"$out/run-tests.txt"
   done
   if [[ -n ${SQLITE_DIR:-} ]]; then # files and locks under the real SQLite

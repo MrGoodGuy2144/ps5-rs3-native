@@ -569,7 +569,9 @@ struct guest_file* ps5_tmpfile64(void) {
 }
 
 /* Before another program is started in this process (tests): the standard files as new. */
+void files_locale_reset(void);
 void files_reset(void) {
+  files_locale_reset();
   for (int i = 0; i < 3; ++i) {
     struct guest_file* g = &std[i];
     free_buffer(g);

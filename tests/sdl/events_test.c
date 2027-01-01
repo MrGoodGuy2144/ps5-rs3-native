@@ -218,7 +218,7 @@ static void menu(void)
     FILE *f = fopen(path, "r");
     check("file", f && fread(text, 1, sizeof(text) - 1, f) > 10);
     if (f) fclose(f);
-    check("saved", strstr(text, "fps=on") && strstr(text, "camera_invert_x=off") && strstr(text, "window_size=1440p") && strstr(text, "refresh_rate=120"));
+    check("saved", strstr(text, "fps=on") && strstr(text, "camera_invert_x=off") && strstr(text, "window_size=1440p") && strstr(text, "refresh_rate=60"));
     /* Back for the next tests. */
     hold(PAD_OPTIONS, 3100); hold(0, 20); tap(PAD_CROSS); tap(PAD_DOWN); tap(PAD_CROSS); tap(PAD_DOWN); tap(PAD_DOWN); tap(PAD_LEFT); tap(PAD_OPTIONS);
     take(got, sizeof(got));
@@ -286,7 +286,7 @@ static void windows(void)
     ps5_SDL_SetWindowMinimumSize(window, 800, 600); expect("minimum", "size:1920x1080");
     ps5_sdl_request_quit(); expect("quit", "close quit");
     struct linux_sdl_display_mode mode; struct linux_sdl_rect r;
-    check("display", ps5_SDL_GetNumVideoDisplays() == 1 && !ps5_SDL_GetCurrentDisplayMode(0, &mode) && mode.refresh_rate == 120 && mode.w == 1920 &&
+    check("display", ps5_SDL_GetNumVideoDisplays() == 1 && !ps5_SDL_GetCurrentDisplayMode(0, &mode) && mode.refresh_rate == 60 && mode.w == 1920 &&
           !ps5_SDL_GetDisplayBounds(0, &r) && r.h == 1080 && ps5_SDL_GetDisplayBounds(1, &r) == -1);
     check("joysticks", ps5_SDL_NumJoysticks() == 0 && ps5_SDL_JoystickEventState(1) == 1);
     ps5_SDL_SetClipboardText("gr\u00fcn"); char *text = ps5_SDL_GetClipboardText(); check("clipboard", !strcmp(text, "gr\u00fcn")); ps5_SDL_free(text);

@@ -120,7 +120,7 @@ static void run_key_destructors(struct thr* t) {
 #define PAGE 0x4000u
 #define DEFAULT_STACK (8u << 20)
 #define OUR_SHARE 0x10000u /* room for the console's own functions on top of what the program asked for */
-#define FREE_STACKS 64
+#define FREE_STACKS 256
 static uint32_t g_stack_lock;
 static struct { void* at; uint64_t size; } g_stacks[FREE_STACKS];
 static struct thr* g_ended; /* detached threads that nobody will join: we do it */

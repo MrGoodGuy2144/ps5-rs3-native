@@ -40,7 +40,8 @@ int main(void) {
   extern int mkstemp64(char*); close(mkstemp64(path));
 #endif
   sqlite3 *a, *b;
-  say("open", !sqlite3_open(path, &a) && !sqlite3_open(path, &b), a);
+  int opened = !sqlite3_open(path, &a) && !sqlite3_open(path, &b);
+  say("open", opened, a);
   for (int wal = 0; wal < 2; ++wal) {
     printf("journal mode %s\n", wal ? "wal" : "delete");
     /* without shared memory (mmap) WAL needs the exclusive mode */

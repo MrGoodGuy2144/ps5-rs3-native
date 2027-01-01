@@ -22,6 +22,7 @@ ONE(ps5_log, log, double, 1) ONE(ps5_logf, logf, float, 1) ONE(ps5_log2, log2, d
   return r; }
 EXP(ps5_exp, exp, double) EXP(ps5_expf, expf, float)
 #define TWO(own, name, T, underflow) T own(T x, T y) { \
+  if (underflow && x == 1) return 1; /* pow: also for NaN, where the console says NaN */ \
   T r = name(x, y); \
   if (__builtin_expect(!__builtin_isfinite(r), 0)) { \
     if (__builtin_isnan(r)) { if (!__builtin_isnan(x) && !__builtin_isnan(y)) g_errno = LINUX_EDOM; } \

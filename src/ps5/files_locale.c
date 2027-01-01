@@ -196,3 +196,6 @@ struct files_scratch* files_scratch(void) {
   return *slot ? *slot : &shared;
 }
 void files_thread_end(void) { void** p = files_private(); ps5_free(p[FP_SCRATCH]); p[FP_SCRATCH] = NULL; }
+
+/* A new program starts in the C locale. */
+void files_locale_reset(void) { for (int i = 0; i < CATEGORIES; ++i) global.names[i] = name_c; }

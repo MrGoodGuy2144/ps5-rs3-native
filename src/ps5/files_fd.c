@@ -16,6 +16,13 @@
 enum { DEV_NONE, DEV_NULL, DEV_ZERO, DEV_RANDOM, DEV_URANDOM };
 #define MAX_FD 4096
 static uint8_t device[MAX_FD];
+static uint8_t close_on_exec[MAX_FD]; /* only remembered: nothing is ever executed, and the console refuses the call */
+
+/* The console refuses lstat() to apps (EPERM). They cannot make symbolic links either, so stat() says the same. */
+int files_lstat(const char* p, struct stat* h) {
+  if (!lstat(p, h)) return 0;
+  return errno == EPERM || errno == ENOSYS ? stat(p, h) : -1;
+}
 static int device_of(int fd) { return (unsigned)fd < MAX_FD ? __atomic_load_n(&device[fd], __ATOMIC_ACQUIRE) : DEV_NONE; }
 static int device_by_path(const char* p) {
   if (!p || ps5_strncmp(p, "/dev/", 5)) return DEV_NONE;
@@ -96,7 +103,7 @@ int ps5___open64_2(const char* path, int flags) {
   return do_open(path, flags, 0);
 }
 int ps5_close(int fd) {
-  if ((unsigned)fd < MAX_FD) __atomic_store_n(&device[fd], DEV_NONE, __ATOMIC_RELEASE);
+  if ((unsigned)fd < MAX_FD) { __atomic_store_n(&device[fd], DEV_NONE, __ATOMIC_RELEASE); close_on_exec[fd] = 0; }
   return (int)guest_result(close(fd));
 }
 
@@ -136,7 +143,7 @@ static void convert(const struct stat* h, struct linux_stat* l) {
   ps5_memset(l, 0, sizeof *l);
   l->st_dev = (uint64_t)h->st_dev;
   l->st_ino = h->st_ino;
-  l->st_nlink = h->st_nlink;
+  l->st_nlink = S_ISREG(h->st_mode) ? 1 : h->st_nlink; /* apps cannot make more; SQLite looks at it */
   l->st_mode = h->st_mode;
   l->st_uid = h->st_uid;
   l->st_gid = h->st_gid;
@@ -163,7 +170,7 @@ static int by_path(int ver, const char* path, struct linux_stat* st, int follow)
   if (check_ver(ver)) return -1;
   if (device_by_path(path)) { device_stat(device_by_path(path), st); return 0; }
   PATH(p, path);
-  if (follow ? stat(p, &h) : lstat(p, &h)) return guest_fail();
+  if (follow ? stat(p, &h) : files_lstat(p, &h)) return guest_fail();
   convert(&h, st);
   return 0;
 }
@@ -207,7 +214,7 @@ int ps5_unlink(const char* path) {
   int e = errno;
   struct stat h;
   guest_fail();
-  if (e == EPERM && !lstat(p, &h) && S_ISDIR(h.st_mode)) g_errno = LINUX_EISDIR;
+  if (e == EPERM && !files_lstat(p, &h) && S_ISDIR(h.st_mode)) g_errno = LINUX_EISDIR;
   return -1;
 }
 int ps5_rmdir(const char* path) { PATH(p, path); return (int)guest_result(rmdir(p)); }
@@ -283,8 +290,14 @@ int ps5_fcntl64(int fd, int cmd, ...) {
       if (r < MAX_FD) __atomic_store_n(&device[r], (uint8_t)device_of(fd), __ATOMIC_RELEASE);
       else if (device_of(fd)) { close(r); g_errno = LINUX_EMFILE; return -1; }
       return r;
-    case LINUX_F_GETFD: return (int)guest_result(fcntl(fd, F_GETFD, 0));
-    case LINUX_F_SETFD: return (int)guest_result(fcntl(fd, F_SETFD, n & 1));
+    case LINUX_F_GETFD: case LINUX_F_SETFD:
+      r = cmd == LINUX_F_GETFD ? fcntl(fd, F_GETFD, 0) : fcntl(fd, F_SETFD, n & 1);
+      if (r >= 0 && !((unsigned)fd < MAX_FD && close_on_exec[fd])) return r;
+      if (r < 0 && (errno == EBADF || fcntl(fd, F_GETFL, 0) < 0)) return guest_fail();
+      if ((unsigned)fd >= MAX_FD) return 0; /* the console refused it */
+      if (cmd == LINUX_F_GETFD) return close_on_exec[fd];
+      close_on_exec[fd] = n & 1;
+      return 0;
     case LINUX_F_GETFL: r = fcntl(fd, F_GETFL, 0); return r < 0 ? guest_fail() : linux_flags(r);
     case LINUX_F_SETFL: /* only these can be changed later; Linux ignores the others */
       return (int)guest_result(fcntl(fd, F_SETFL, host_flags(n & (LINUX_O_APPEND | LINUX_O_NONBLOCK | LINUX_O_ASYNC | LINUX_O_DIRECT))));

@@ -36,7 +36,7 @@ void egl_show_mode(EGLDisplay d) {
   g.width = modes[i][0];
   g.height = modes[i][1];
   egl_host_mode(d, g.width, g.height, ps5_sdl_refresh_rate());
-  core_log("EGL: screen %dx%d at %d Hz, window %dx%d", g.width, g.height, ps5_sdl_refresh_rate(), w, h);
+  core_log("EGL: screen %dx%d, %d Hz asked, window %dx%d", g.width, g.height, ps5_sdl_refresh_rate(), w, h);
 }
 
 static int open_screen(EGLDisplay d, EGLConfig c) { /* with g_lock */
