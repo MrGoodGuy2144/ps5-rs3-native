@@ -5,6 +5,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "core_internal.h"
+#include "core_try.h"
 #include "crash_regs.h"
 #include "loader.h"
 #include "trace.h"
@@ -43,6 +44,7 @@ static void show_ring(const struct guest_thread* t) {
 }
 
 static void on_crash(int sig, siginfo_t* si, void* ucv) {
+  core_try_catch();
   static volatile int busy;
   static pthread_t reporter;
   slx_crash_regs r;

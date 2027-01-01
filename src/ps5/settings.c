@@ -9,6 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "core_internal.h"
+#include "core_try.h"
 #include "settings.h"
 
 #define NEAR 0x4000
@@ -103,30 +104,45 @@ static int find_names(void) {
   return 0;
 }
 
+/* settings_find(), and a place that cannot be read only ends the search there. */
+struct job { const uint8_t *memory, *from; size_t size; struct settings_list* out; int found; };
+static void do_job(void* p) {
+  struct job* j = p;
+  const image* im = &g_images[0];
+  j->found = settings_find(j->memory, j->size, j->from, g_anchor, g_text, g_text_end, im->base, im->base + im->span, j->out);
+}
+static int try_find(const uint8_t* memory, size_t size, const uint8_t* from, struct settings_list* out) {
+  static int told;
+  struct job j = {memory, from, size, out, 0};
+  if (core_try(do_job, &j)) return j.found;
+  if (!told++) core_log("settings: a part of the memory at %p cannot be read; left out", (const void*)memory);
+  return 0;
+}
+
 /* Blocks of memory may go away: each piece is read while core_direct_hold() keeps it. */
 static int search(struct settings_list* l) {
   static struct settings_list more;
-  const size_t piece = (size_t)4 << 20;
-  const image* im = &g_images[0];
+  const size_t piece = (size_t)1 << 20;
   int found = 0;
   const uint8_t* block;
+  const char* what;
   size_t size;
-  for (int b = 0; core_direct_block(b, &block, &size); ++b)
-    for (size_t at = 0; at < size; at += piece) {
+  for (int b = 0; core_direct_block(b, &block, &size, &what); ++b)
+    /* Only the heap: thread stacks have guard pages that cannot be read, and a program image may be in such a block. */
+    for (size_t at = strcmp(what, "the program's heap") ? size : 0; at < size; at += piece) {
       size_t n = size - at < piece + 2 * NEAR ? size - at : piece + 2 * NEAR; /* pieces overlap: no list is cut in two */
       if (!core_direct_hold(block + at, n)) break;
-      for (const uint8_t* from = NULL; settings_find(block + at, n, from, g_anchor, g_text, g_text_end, im->base, im->base + im->span, &more); from = more.at) {
+      for (const uint8_t* from = NULL; try_find(block + at, n, from, &more); from = more.at) {
         if (found && more.at == l->at) continue;
         if (!found || more.n > l->n) *l = more;
         ++found;
       }
       core_direct_release();
-      usleep(1000); /* threads here run until they wait */
+      usleep(300); /* threads here run until they wait */
     }
   return found;
 }
 static int again(struct settings_list* l, const uint8_t* at) { /* the list at a known place; 0: it is gone */
-  const image* im = &g_images[0];
   size_t before = NEAR, after = NEAR; /* less at the edges of a block */
   while (before > 16 && !core_direct_hold(at - before, before)) before /= 2;
   if (before > 16) core_direct_release();
@@ -135,7 +151,7 @@ static int again(struct settings_list* l, const uint8_t* at) { /* the list at a 
   if (!core_direct_hold(at - before, before + after)) return 0;
   const uint8_t* from = NULL;
   int ok;
-  while ((ok = settings_find(at - before, before + after, from, g_anchor, g_text, g_text_end, im->base, im->base + im->span, l)) && l->at != at) from = l->at;
+  while ((ok = try_find(at - before, before + after, from, l)) && l->at != at) from = l->at;
   core_direct_release();
   return ok;
 }

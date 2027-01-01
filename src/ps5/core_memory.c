@@ -7,7 +7,7 @@
 #include "sce.h"
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-static struct { void* base; size_t size; int64_t physical; } g_blocks[512];
+static struct { void* base; size_t size; int64_t physical; const char* what; } g_blocks[512];
 static int g_nblocks;
 static size_t g_total;
 
@@ -52,6 +52,7 @@ void* core_direct_map(size_t bytes, size_t align, const char* what) {
   if (!e) {
     g_blocks[g_nblocks].base = base;
     g_blocks[g_nblocks].size = size;
+    g_blocks[g_nblocks].what = what;
     g_blocks[g_nblocks++].physical = physical;
     g_total += size;
   }
@@ -82,10 +83,10 @@ int core_direct_unmap(void* base, size_t bytes) {
 }
 
 /* For reading memory that another thread may give back: between hold and release it stays. */
-int core_direct_block(int i, const uint8_t** base, size_t* size) {
+int core_direct_block(int i, const uint8_t** base, size_t* size, const char** what) {
   pthread_mutex_lock(&g_lock);
   int there = i < g_nblocks;
-  if (there) { *base = g_blocks[i].base; *size = g_blocks[i].size; }
+  if (there) { *base = g_blocks[i].base; *size = g_blocks[i].size; *what = g_blocks[i].what; }
   pthread_mutex_unlock(&g_lock);
   return there;
 }
