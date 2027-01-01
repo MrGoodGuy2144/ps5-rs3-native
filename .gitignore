@@ -18,3 +18,8 @@ rs2client*
 *.ldb
 *creds*
 session*.txt
+signin.txt*
+env.txt
+args.txt
+menu.txt
+log*.txt
