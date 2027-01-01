@@ -82,9 +82,15 @@ static void report(void) {
   core_log_sync("==== end");
 }
 
+#ifndef __linux__
+int scePthreadSetprio(pthread_t thread, int priority); /* 256 is the highest, 700 normal */
+#endif
 static void* watch(void* unused) {
   unsigned before = 0, seconds = 0, reports = 0;
   (void)unused;
+#ifndef __linux__
+  if (scePthreadSetprio(pthread_self(), 300)) core_log("the watching thread keeps its priority"); /* must run when all processors are busy */
+#endif
   for (;;) {
     sleep(10);
     seconds += 10;

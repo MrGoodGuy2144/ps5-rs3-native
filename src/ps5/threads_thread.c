@@ -286,18 +286,12 @@ _Noreturn void ps5_pthread_exit(void* result) {
 }
 
 /* ---- priorities and names ---- */
-#ifndef __linux__
-int scePthreadSetprio(pthread_t thread, int priority); /* 256 (first) .. 767, apps start with 700 */
-#endif
 int ps5_pthread_setschedparam(struct thr* t, int policy, const struct linux_sched_param* p) {
   wait_started(t);
   int n = p->sched_priority;
   if (policy == LINUX_SCHED_OTHER ? n != 0 : (policy != LINUX_SCHED_FIFO && policy != LINUX_SCHED_RR) || n < 1 || n > 99) return LINUX_EINVAL;
-#ifndef __linux__
-  /* On Linux a real-time thread goes before all normal ones: a little above our other threads. */
-  int e = scePthreadSetprio((pthread_t)t->host, policy == LINUX_SCHED_OTHER ? 700 : n > 50 ? 640 : 690 - n);
-  if (e) { CORE_LOG_ONCE("thread priority refused (%#x)", e); return LINUX_EPERM; }
-#endif
+  /* Only noted. The console runs a thread until it sleeps or a higher one wants to run, and sched_yield never lets a
+   * lower one in. The client asks this for a thread of the kind that yields for ever while it has nothing to do. */
   t->policy = policy;
   t->priority = n;
   return 0;
@@ -317,7 +311,13 @@ int ps5_pthread_getname_np(struct thr* t, char* name, size_t n) {
   strcpy(name, t->name);
   return 0;
 }
-int ps5_sched_yield(void) { host_yield(); return 0; }
+/* A loop around sched_yield must really let others run, also lower ones and those waiting for this processor. */
+int ps5_sched_yield(void) {
+  static uint32_t calls; /* of all threads: exactness does not matter */
+  if (__atomic_add_fetch(&calls, 1, __ATOMIC_RELAXED) % 16) host_yield();
+  else host_wait(&(uint32_t){0}, 0, 50000);
+  return 0;
+}
 
 /* ---- syscall(): only what the client and libcrypto ask for ---- */
 static long futex(uint32_t* word, int op, uint32_t value, const struct linux_timespec* t, uint32_t bits) {
@@ -346,7 +346,7 @@ long ps5_syscall(long n, long a, long b, long c, long d, long e, long f) {
     case LINUX_SYS_gettid: return thr_self()->tid;
     case LINUX_SYS_futex: r = futex((uint32_t*)a, (int)b, (uint32_t)c, (const struct linux_timespec*)d, (uint32_t)f); break;
     case LINUX_SYS_getpid: return host_getpid();
-    case LINUX_SYS_sched_yield: host_yield(); return 0;
+    case LINUX_SYS_sched_yield: return ps5_sched_yield();
     case LINUX_SYS_clock_gettime: return ps5_clock_gettime((int)a, (struct linux_timespec*)b);
     case LINUX_SYS_tgkill: r = a == host_getpid() ? -thr_signal((int)b, (int)c) : -LINUX_ESRCH; break;
     case LINUX_SYS_getrandom:

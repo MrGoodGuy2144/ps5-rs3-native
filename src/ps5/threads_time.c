@@ -50,9 +50,12 @@ static void clock_check(void) {
   low_unlock(&g_clock_lock);
 }
 static int64_t fast_clock(int real) {
-  for (;;) {
+  for (int spin = 0;;) {
     uint32_t s = __atomic_load_n(&g_clock.seq, __ATOMIC_ACQUIRE);
-    if (__builtin_expect(s & 1, 0)) { __builtin_ia32_pause(); continue; }
+    if (__builtin_expect(s & 1, 0)) { /* whoever changes it may have lost its processor: sleep, so that it gets one */
+      if (++spin < 200) __builtin_ia32_pause(); else host_wait(&g_clock.seq, s, 50000);
+      continue;
+    }
     uint64_t ticks = host_tsc() - __atomic_load_n(&g_clock.from, __ATOMIC_RELAXED);
     int64_t t = predict(ticks) + (real ? g_clock.real : 0);
     uint64_t check = g_clock.check;

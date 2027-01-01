@@ -1,0 +1,87 @@
+From 2ba11735d7ca6894ddf80083e3f166abf38b0a20 Mon Sep 17 00:00:00 2001
+From: MrGoodGuy2144 <MrGoodGuy2144@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 00:37:34 -0500
+Subject: [PATCH] Waiting loops sleep after a short spin
+
+---
+ src/platform/ps5_agc_native_runtime.c | 27 ++++++++++++++++++---------
+ 1 file changed, 18 insertions(+), 9 deletions(-)
+
+diff --git a/src/platform/ps5_agc_native_runtime.c b/src/platform/ps5_agc_native_runtime.c
+index 105c6a0..49c9b80 100644
+--- a/src/platform/ps5_agc_native_runtime.c
++++ b/src/platform/ps5_agc_native_runtime.c
+@@ -975,6 +975,16 @@ static void runtime_require_retirement(int completed)
+  * sleeps already requested. Check the marker between yields, even if a
+  * sleep is interrupted. Charge only full millisecond sleeps to the
+  * retirement timeout. Never restart the spin or short-sleep allowance. */
++/* The console runs a thread until it sleeps: a loop that only spins can keep
++ * the thread it waits for off its processor for ever. */
++static void runtime_spin_pause(unsigned *spins, unsigned most)
++{
++    if (++*spins < most)
++        __builtin_ia32_pause();
++    else
++        sceKernelUsleep(UINT32_C(50));
++}
++
+ static unsigned runtime_completion_pause(int64_t *spin_deadline)
+ {
+     if (*spin_deadline >= 0) {
+@@ -1080,8 +1090,9 @@ static void runtime_draw_gpu_timing(void *memory, size_t bytes)
+ #ifdef PS5_ASYNC_NATIVE_PREP
+ static atomic_flag runtime_work_lock = ATOMIC_FLAG_INIT;
+ #define RUNTIME_WORK_LOCK() do { \
++    unsigned spins_ = 0; \
+     while (atomic_flag_test_and_set_explicit(&runtime_work_lock, memory_order_acquire)) \
+-        __builtin_ia32_pause(); \
++        runtime_spin_pause(&spins_, 1000); \
+ } while (0)
+ #define RUNTIME_WORK_UNLOCK() \
+     atomic_flag_clear_explicit(&runtime_work_lock, memory_order_release)
+@@ -1540,16 +1551,16 @@ static void *runtime_async_main(void *argument)
+     atomic_store_explicit(&runtime_async_ready[worker], pin ? -1 : 1, memory_order_release);
+     if (pin)
+         return NULL;
++    unsigned idle = 0;
+     for (;;) {
+         uint64_t consumed = atomic_load_explicit(&runtime_async_consumed, memory_order_relaxed);
+         if (consumed >= atomic_load_explicit(&runtime_async_produced, memory_order_acquire)) {
+             if (atomic_load_explicit(&runtime_async_stop_requested, memory_order_acquire))
+                 return NULL;
+-            /* ponytail: this development worker busy-spins on a spare core;
+-             * add an idle event only if the lock-free path proves useful. */
+-            __builtin_ia32_pause();
++            runtime_spin_pause(&idle, 4000);
+             continue;
+         }
++        idle = 0;
+         if (!atomic_compare_exchange_weak_explicit(&runtime_async_consumed,
+                 &consumed, consumed + 1, memory_order_relaxed, memory_order_relaxed))
+             continue;
+@@ -1587,8 +1598,9 @@ static void runtime_async_collect_one(void)
+ {
+     struct runtime_async_job *job =
+         &runtime_async_jobs[runtime_async_collected % RUNTIME_ASYNC_JOBS];
++    unsigned spins = 0;
+     while (atomic_load_explicit(&job->ready, memory_order_acquire) != runtime_async_collected + 1)
+-        __builtin_ia32_pause();
++        runtime_spin_pause(&spins, 4000);
+     if (job->has_entry && runtime_batch_append(&job->api, &job->entry) != 0)
+         abort(); /* Accepted allocation must never lose its retirement owner. */
+     job->has_entry = 0;
+@@ -1625,10 +1637,7 @@ int ps5_agc_gate2_run(void)
+             int ready;
+             unsigned spins = 0;
+             while (!(ready = atomic_load_explicit(&runtime_async_ready[i], memory_order_acquire))) {
+-                if ((++spins & 1023u) == 0)
+-                    sched_yield();
+-                else
+-                    __builtin_ia32_pause();
++                runtime_spin_pause(&spins, 1000);
+             }
+             failed |= ready < 0;
+         }
+-- 
+2.98.0
+
