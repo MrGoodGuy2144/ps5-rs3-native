@@ -56,7 +56,8 @@ To change buttons, edit `/data/rs3-native/pad-mapping.properties`; it is read wh
 
 ## Installing
 
-There is no download yet: [build the app](#building) first, which makes `dist/PPSA84173`.
+Download `RS3-Native-<version>-PS5.zip` from the [releases](https://github.com/MrGoodGuy2144/ps5-rs3-native/releases) and unpack it,
+or [build the app](#building) yourself.
 
 1. Copy the `PPSA84173` folder to `/data/homebrew/` on the console, so that your homebrew loader shows it on the home screen.
    ShadowMountPlus is what was tested.
