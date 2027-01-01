@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* Checks of our own code on the console ("+native" in run-tests.txt): what cannot
  * be checked on the PC because it needs the console's thread records and memory. */
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <errno.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -50,6 +54,48 @@ static void* from_callback(void* unused) { /* a system thread that enters for a 
   return unused;
 }
 
+/* Which calls the system allows, and what small file operations cost. Nothing here fails the test. */
+static void tell(const char* name, long r) { core_log("  %-22s %s (error %d)", name, r >= 0 ? "works" : "REFUSED", r >= 0 ? 0 : errno); }
+static void system_calls(void) {
+  static const char file[] = "/data/rs3-native/tests/.selftest", other[] = "/data/rs3-native/tests/.selftest2";
+  int p[2] = {-1, -1}, fd = open(file, O_RDWR | O_CREAT | O_TRUNC, 0666), d;
+  struct stat st;
+  tell("open", fd);
+  if (fd < 0) return;
+  tell("access", access(file, F_OK));
+  tell("dup", d = dup(fd));
+  if (d >= 0) close(d);
+  tell("dup2", d = dup2(fd, 200));
+  if (d >= 0) close(d);
+  tell("pipe", pipe(p));
+  if (p[0] >= 0) { close(p[0]); close(p[1]); }
+  tell("fcntl F_SETLK", fcntl(fd, F_SETLK, &(struct flock){.l_type = F_WRLCK, .l_whence = SEEK_SET, .l_len = 1}));
+  tell("fcntl O_NONBLOCK", fcntl(fd, F_SETFL, O_RDWR | O_NONBLOCK));
+  fcntl(fd, F_SETFL, O_RDWR);
+  tell("chmod", chmod(file, 0600));
+  tell("rename", rename(file, other));
+  tell("rename back", rename(other, file));
+  static char block[4096];
+  enum { N = 200 };
+  uint64_t a;
+#define TIME(what, n, call) a = ns(); for (int i = 0; i < (n); ++i) if ((call) < 0) { core_log("  " what " fails (error %d)", errno); break; } \
+  core_log("  " what ": %llu us each", (unsigned long long)(ns() - a) / 1000 / (n))
+  TIME("write of 60 bytes", N, write(fd, block, 60));
+  d = open(file, O_WRONLY | O_APPEND);
+  TIME("the same with O_APPEND", N, write(d, block, 60));
+  close(d);
+  TIME("pwrite of 4 KB", N, pwrite(fd, block, 4096, (off_t)i * 4096));
+  TIME("pwrite of 4 KB again", N, pwrite(fd, block, 4096, (off_t)i * 4096));
+  TIME("pread of 4 KB", N, pread(fd, block, 4096, (off_t)(i * 37 % N) * 4096));
+  TIME("fsync", 5, fsync(fd));
+  TIME("fstat", N, fstat(fd, &st));
+  TIME("stat", N, stat(file, &st));
+  TIME("open and close", N, close(open(file, O_RDONLY)));
+#undef TIME
+  close(fd);
+  unlink(file);
+}
+
 int core_selftest(void) {
   pthread_t t[THREADS];
   g_bad = 0;
@@ -83,5 +129,6 @@ int core_selftest(void) {
   for (size_t i = 0; d && i < (size_t)1 << 20; ++i) if (((char*)d)[i]) { zero = 0; break; }
   CHECK(zero && !core_direct_unmap(d, (size_t)1 << 20));
   guest_thread_leave();
+  system_calls();
   return g_bad;
 }

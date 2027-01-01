@@ -16,7 +16,11 @@ NI int* pa(int i) { return &a[i]; }
 NI long* pb() { return &b; }
 NI Obj* po() { return &obj; }
 NI void add(int* p, int n) { *p += n; }
+#ifdef CONSOLE /* apps may not use rdfsbase there; the client does not */
+NI uintptr_t base() { uintptr_t x; __asm__("mov %%fs:0, %0" : "=r"(x)); return x; }
+#else
 NI uintptr_t base() { uintptr_t x; __asm__("rdfsbase %0" : "=r"(x)); return x; }
+#endif
 static thread_local int order; static int cmp(const void* x, const void* y) { order++; return *(int*)x - *(int*)y; }
 int main() {
   std::set<void*> seen; std::mutex m; std::vector<std::thread> t;

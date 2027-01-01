@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* Crash report: registers, where the code was, likely callers, last import calls. */
+#include <pthread.h>
 #include <signal.h>
 #include <string.h>
 #include <unistd.h>
@@ -43,14 +44,17 @@ static void show_ring(const struct guest_thread* t) {
 
 static void on_crash(int sig, siginfo_t* si, void* ucv) {
   static volatile int busy;
+  static pthread_t reporter;
   slx_crash_regs r;
   unsigned long off;
   int known = guest_thread_entered();
-  if (__atomic_exchange_n(&busy, 1, __ATOMIC_SEQ_CST)) { /* a second crash while reporting the first */
-    signal(sig, SIG_DFL);
-    if (!known || busy > 1) raise(sig);
-    for (;;) sleep(1000);
+  if (__atomic_exchange_n(&busy, 1, __ATOMIC_SEQ_CST)) {
+    if (reporter && pthread_equal(reporter, pthread_self())) { /* the report itself crashed */
+      core_program_ended(ENDED_CRASHED, 128 + sig);
+    }
+    for (;;) sleep(1000); /* many threads may run into the same thing: the first one reports */
   }
+  reporter = pthread_self();
   slx_decode_ps5_ucontext(ucv, &r);
   const char* im = where(r.rip, &off);
   core_log_sync("CRASH signal %d at address %p, in %s+%#lx, trap %u error %#lx, thread %d", sig, si ? si->si_addr : NULL, im, off,
@@ -70,6 +74,7 @@ static void on_crash(int sig, siginfo_t* si, void* ucv) {
   }
   if (known) show_ring(guest_self());
   core_flush();
+  reporter = 0;
   busy = 0;
   core_program_ended(ENDED_CRASHED, 128 + sig);
 }

@@ -113,7 +113,10 @@ int64_t ps5_read(int fd, void* p, size_t n) {
       return (int64_t)n;
   }
 }
+/* Where the program's output (1 and 2) goes; the PS5 does not let an app replace them with dup2. */
+int files_output = -1;
 int64_t ps5_write(int fd, const void* p, size_t n) {
+  if (files_output >= 0 && (fd == 1 || fd == 2)) fd = files_output;
   if (n > MAX_IO) n = MAX_IO;
   return device_of(fd) ? (int64_t)n : guest_result(write(fd, p, n));
 }
@@ -150,6 +153,7 @@ int ps5___fxstat64(int ver, int fd, struct linux_stat* st) {
   struct stat h;
   if (check_ver(ver)) return -1;
   if (device_of(fd)) { device_stat(device_of(fd), st); return 0; }
+  if (files_output >= 0 && (fd == 1 || fd == 2)) fd = files_output;
   if (fstat(fd, &h)) return guest_fail();
   convert(&h, st);
   return 0;
@@ -173,7 +177,13 @@ int ps5_access(const char* path, int mode) {
   if (mode & ~7) { g_errno = LINUX_EINVAL; return -1; }
   if (device_by_path(path)) { if (mode & 1) { g_errno = LINUX_EACCES; return -1; } return 0; }
   PATH(p, path);
-  return (int)guest_result(access(p, mode));
+  if (!access(p, mode)) return 0;
+  /* The PS5 refuses this call to apps (found 2026-12-31): then the mode bits decide. */
+  int e = errno;
+  struct stat st;
+  if (stat(p, &st)) return (int)guest_fail();
+  if (e == EACCES || e == EROFS || (mode & R_OK && !(st.st_mode & 0444)) || (mode & W_OK && !(st.st_mode & 0222)) || (mode & X_OK && !(st.st_mode & 0111))) { errno = e == EROFS ? EROFS : EACCES; return (int)guest_fail(); }
+  return 0;
 }
 int ps5_chmod(const char* path, unsigned mode) { PATH(p, path); return (int)guest_result(chmod(p, mode & 07777)); }
 int ps5_fchmod(int fd, unsigned mode) { return (int)guest_result(fchmod(fd, mode & 07777)); }

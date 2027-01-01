@@ -68,7 +68,8 @@ static void make_folders(void) {
 static void make_machine_id(const char* file) {
   uint8_t r[16];
   char dir[300], text[34];
-  if (!access(file, F_OK)) return;
+  struct stat have;
+  if (!stat(file, &have)) return; /* not access(): the PS5 refuses it */
   core_random(r, sizeof r);
   ps5_snprintf(dir, sizeof dir, "%s/root/etc", root);
   mkdir(dir, 0777);

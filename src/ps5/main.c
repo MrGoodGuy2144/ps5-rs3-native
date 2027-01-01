@@ -36,6 +36,7 @@ static void put(char** env, const char* line) {
   if (i < MAX_LINES) env[i] = strdup(line);
 }
 
+extern int files_output; /* files_fd.c */
 char* g_env[MAX_LINES + 1];
 static int g_debug;
 int core_debug(void) { return g_debug; }
@@ -126,11 +127,12 @@ static void run_tests(char** lines, int n, int go_on) {
     core_log_sync("---- TEST %s", argv[0]);
     if (stat(path, &st)) { core_log("FAIL %s: no such file", argv[0]); ++fail; continue; }
     int fd = open(out, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); }
+    files_output = fd;
     if (calls) { char c[320]; snprintf(c, sizeof c, "%s.calls", path); core_calls_open(c); }
     how = core_program_run(strdup(path), argc, argv, g_env, ssl, with_ssl ? 2 : 0, limit, &status);
     core_calls_open(NULL);
-    fsync(1);
+    files_output = -1;
+    if (fd >= 0) close(fd);
     int compare = how == ENDED_NORMAL && !stat(want, &st), equal = compare && same_file(out, want);
     good = how == want_how && (how != ENDED_NORMAL || status == want_status) && (!compare || equal);
     core_log_sync("%s %s: %s with %d%s", good ? "PASS" : "FAIL", argv[0], how_text[how], status,
@@ -146,7 +148,7 @@ static void run_tests(char** lines, int n, int go_on) {
 int main(void) {
   int n, nargs;
   sceSystemServiceHideSplashScreen();
-  int go_on = read_running() && !access(GUEST_DIR "/run-tests.txt", F_OK);
+  int go_on = read_running();
   core_log_open(go_on);
   core_log_sync("RS3 Native, build %s %s", __DATE__, __TIME__);
   core_memory_open();
