@@ -10,6 +10,7 @@
 #include "core_internal.h"
 #include "disk.h"
 #include "sce.h"
+#include "settings.h"
 
 #define MAX_LINES 512
 
@@ -171,6 +172,8 @@ int main(void) {
     core_log_sync("now the client");
   }
 
+  settings_restore();
+  settings_start();
   disk_start();
   if (g_debug) core_watch_start();
   char* argv[MAX_LINES + 2] = {GUEST_DIR "/client/rs2client"};

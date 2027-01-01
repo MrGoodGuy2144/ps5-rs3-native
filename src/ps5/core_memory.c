@@ -81,6 +81,26 @@ int core_direct_unmap(void* base, size_t bytes) {
   return e ? -1 : 0;
 }
 
+/* For reading memory that another thread may give back: between hold and release it stays. */
+int core_direct_block(int i, const uint8_t** base, size_t* size) {
+  pthread_mutex_lock(&g_lock);
+  int there = i < g_nblocks;
+  if (there) { *base = g_blocks[i].base; *size = g_blocks[i].size; }
+  pthread_mutex_unlock(&g_lock);
+  return there;
+}
+int core_direct_hold(const void* p, size_t bytes) { /* 0: not (or no longer) inside one block; then nothing is held */
+  uintptr_t a = (uintptr_t)p;
+  pthread_mutex_lock(&g_lock);
+  for (int i = 0; i < g_nblocks; ++i) {
+    uintptr_t b = (uintptr_t)g_blocks[i].base;
+    if (a >= b && a - b <= g_blocks[i].size && g_blocks[i].size - (a - b) >= bytes) return 1;
+  }
+  pthread_mutex_unlock(&g_lock);
+  return 0;
+}
+void core_direct_release(void) { pthread_mutex_unlock(&g_lock); }
+
 void* core_direct_alloc(size_t bytes, const char* what) {
   void* p = core_direct_map(bytes, 0, what);
   if (p) memset(p, 0, bytes); /* it comes with old contents */

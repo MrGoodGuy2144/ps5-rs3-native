@@ -32,6 +32,9 @@ int core_direct_driver(int64_t bytes);
 void core_direct_numbers(size_t* ours, size_t* driver, size_t* all);
 int core_heap_owns(const void* p); /* 1: from ps5_malloc and friends */
 int core_direct_unmap(void* base, size_t bytes); /* only a whole block from core_direct_map */
+int core_direct_block(int i, const uint8_t** base, size_t* size); /* 0: no more */
+int core_direct_hold(const void* p, size_t bytes); /* 1: these bytes stay readable until core_direct_release() */
+void core_direct_release(void);
 void core_heap_thread_done(void);
 const char* core_program_path(void);
 /* Loads and runs one Linux program; the caller must not be one of its threads.
