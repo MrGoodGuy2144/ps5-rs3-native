@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Builds the OpenGL driver for the app into .local/gl-sdk (ignored by git): the released ps5-opengl 1.0.5 SDK, its draw
 # path rebuilt with driver/patches, and its C library calls that need special care renamed to gldrv_* (egl_driver.c).
+# PGO=gen: with counters, and Mesa from .local/mesa/gen (driver/README.md); the app then writes driver-counts.bin.
 # usage: driver/build.sh   Needs the two folders named in driver/README.md.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd); cd "$root"
@@ -10,7 +11,14 @@ src=$root/.local/driver out=$root/.local/gl-sdk commit=ad0d38a
 [[ -d $base/.git && -f $old/sdk/lib/libps5_opengl_core33.a ]] || { echo "no driver source or release; see driver/README.md" >&2; exit 2; }
 (cd "$old" && sha256sum --check --quiet --strict SHA256SUMS) || { echo "the released SDK is not intact" >&2; exit 2; }
 mesa=$base/third_party/mesa-26.2.8 mb=$base/build/mesa-host psbc=$base/third_party/opengnm-psbc
-want=$(cat driver/patches/*.patch driver/psbc/*.patch driver/build.sh | sha256sum | cut -c1-16)
+PGO=${PGO:-} own= pgo=()
+case $PGO in
+  '') ;;
+  gen) own=$root/.local/mesa/gen; pgo=(-fprofile-instr-generate) ;;
+  *) echo "PGO can only be gen" >&2; exit 2 ;;
+esac
+[[ -z $own || -f $own/src/mesa/libmesa.a ]] || { echo "no Mesa in $own; see driver/README.md" >&2; exit 2; }
+want=$PGO$(cat driver/patches/*.patch driver/psbc/*.patch driver/build.sh | sha256sum | cut -c1-16)
 [[ $(cat "$out/built" 2>/dev/null) != "$want" ]] || { echo "$out is up to date"; exit 0; }
 rm -rf "$src" "$out"
 git clone -q --no-checkout "$base" "$src" && git -C "$src" checkout -q -b app "$commit"
@@ -27,7 +35,7 @@ common=(-std=c11 -O3 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -
   -DHAVE_PTHREAD=1 -DHAVE_STRUCT_TIMESPEC=1 -Wno-unused-parameter -Wno-unused-function -Wno-missing-field-initializers
   -I"$mb/src" -I"$mesa/src" -I"$mesa/include" -I"$mesa/src/gallium/include" -I"$src/src/gallium/ps5" -I"$src/src/platform" -I"$mesa/src/gallium/auxiliary"
   -iquote"$psbc/src" -I"$out/psbc" -I"$psbc/src" $runtime "-DPS5_PATCHES=\"$name\"")
-cc() { PS5_PAYLOAD_SDK=$root/.deps/native/ps5-payload-sdk PS5_CLANG=${PS5_CLANG:-/usr/bin/clang} nice -n 19 sh "$root/tooling/prospero-clang18" "${common[@]}" "$@"; }
+cc() { PS5_PAYLOAD_SDK=$root/.deps/native/ps5-payload-sdk PS5_CLANG=${PS5_CLANG:-/usr/bin/clang} nice -n 19 sh "$root/tooling/prospero-clang18" "${common[@]}" "${pgo[@]}" "$@"; }
 # The shader compiler's front, with the flags of toolchain/opengnm-psbc-ps5.mak.
 psbc_cc() { # source object
   local i; local -a dirs=()
@@ -47,6 +55,7 @@ cc $candidates -DNDEBUG -Wno-unused-variable -Wno-unreachable-code-generic-assoc
   -c -o "$out/ps5_egl.o" "$src/src/egl/ps5_egl.c"
 # One rename list for all archives: memory, output, settings, ending the process, and things an app cannot do.
 renames=()
+[[ $PGO != gen ]] || renames+=(--remove-section=.deplibs) # core_counts.c does the work of the library they ask for
 for f in _Znwm=new _Znam=new _ZnwmRKSt9nothrow_t=new_nothrow _ZdlPv=delete _ZdaPv=delete _ZdlPvm=delete_sized; do
   renames+=(--redefine-sym "${f%=*}=gldrv_${f#*=}")
 done
@@ -58,7 +67,9 @@ for a in "$old"/sdk/lib/*.a; do
   n=$(basename "$a")
   if [[ $n == libPS5OpenGL.a ]]; then cp "$a" "$out/sdk/lib/"; continue; fi
   [[ $n != libPS5OpenGLCore33.a ]] || continue
-  cp "$a" "$out/work.a"
+  rm -f "$out/work.a"
+  new=; [[ -z $own ]] || new=$(find "$own/src" -name "$n" -print -quit)
+  if [[ -n $new ]]; then (cd "$own" && llvm-ar qcL "$out/work.a" "$new"); else cp "$a" "$out/work.a"; fi
   [[ $n != libps5_opengl_core33.a ]] || llvm-ar r "$out/work.a" "$out"/ps5_{screen,agc_runtime_backend,egl}.o
   [[ $n != libpsbc.ps5.a ]] || llvm-ar r "$out/work.a" "$out/psbc_compile.ps5.o"
   nice -n 19 llvm-objcopy --strip-debug "${renames[@]}" "$out/work.a" "$out/sdk/lib/$n"

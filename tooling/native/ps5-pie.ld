@@ -40,6 +40,7 @@ SECTIONS {
     } : ro
     .gcc_except_table : { *(.gcc_except_table .gcc_except_table.*) } : ro
     .rodata : { *(.rodata .rodata.*) } : ro
+    __llvm_prf_names : { *(__llvm_prf_names) } : ro
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
     .data.rel.ro : {
@@ -77,6 +78,9 @@ SECTIONS {
         *(.dynamic)
     } : data : dynamic
     .data : { *(.data .data.*) } : data
+    /* Only in a build with counters (PGO=gen). */
+    __llvm_prf_cnts : { *(__llvm_prf_cnts) } : data
+    __llvm_prf_data : { *(__llvm_prf_data) } : data
     /* lld needs a PT_TLS header here to compute %fs offsets (TPOFF). */
     .tdata : { *(.tdata .tdata.*) } : data : tls
     .tbss : { *(.tbss .tbss.*) } : data : tls

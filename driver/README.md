@@ -39,3 +39,11 @@ four objects that are rebuilt with `patches/` and `psbc/`:
 In all archives some C library calls are renamed to `gldrv_*`; `src/ps5/egl_console.c` has them: memory comes from the program's
 heap, direct memory is counted and limited, output goes to `/data/rs3-native/driver.txt`, settings come from env.txt, and giving
 up ends in our log.
+
+## Building around what the game really uses (PGO)
+
+1. Build Mesa with counters in `.local/mesa/gen`: the meson options of ps5-opengl's `toolchain/build-mesa-ps5.sh`, then
+   `-fprofile-instr-generate` added to the compiler flags in `build.ninja` (given to meson it spoils its checks).
+2. `PGO=gen make app`. This app is slower and writes `/data/rs3-native/driver-counts.bin` once a minute.
+3. `tools/console/profraw.py build/llvm-pie.elf driver-counts.bin x.profraw`, with the ELF of exactly that build, then
+   `llvm-profdata merge`. The step that uses the profile is not written yet.
