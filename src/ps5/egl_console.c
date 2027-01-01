@@ -71,6 +71,7 @@ void egl_host_save_shader(unsigned program, unsigned type, const char* text, siz
 enum { SECTIONS = 12 };
 struct ps5_opengl_times { uint64_t cycles[SECTIONS], calls[SECTIONS], reused_state, full_state; };
 void ps5_opengl_times(struct ps5_opengl_times* out, int on);
+extern uint64_t ps5_batch_counts[8]; /* in batches, then why not */
 uint64_t sceKernelGetTscFrequency(void);
 void egl_host_times(int frames) {
   static const char* const name[SECTIONS] = {"draw call", "lock", "descriptors", "checks", "bindings", "state", "commands", "submit", "retire", "CPU access", "upload", "new resource"};
@@ -78,9 +79,15 @@ void egl_host_times(int frames) {
   char b[700];
   int n = 0;
   ps5_opengl_times(&t, 1);
+  uint64_t c[8];
+  for (int i = 0; i < 8; ++i) c[i] = __atomic_exchange_n(&ps5_batch_counts[i], 0, __ATOMIC_RELAXED);
   if (!frames) return;
   for (int i = 0; i < SECTIONS; ++i) n += snprintf(b + n, sizeof b - (size_t)n, "%s%s %.0fx %.2f ms", i ? ", " : "", name[i], (double)t.calls[i] / frames, (double)t.cycles[i] * 1e3 / (double)sceKernelGetTscFrequency() / frames);
   core_log("driver, per frame: %s; state reused %.0f, new %.0f", b, (double)t.reused_state / frames, (double)t.full_state / frames);
+  static const char* const why[8] = {"batched", "input", "shader", "query", "framebuffer", "depth", "vertex", "texture"};
+  n = 0;
+  for (int i = 0; i < 8; ++i) n += snprintf(b + n, sizeof b - (size_t)n, "%s%s %.1f", i ? ", " : "", why[i], (double)c[i] / frames);
+  core_log("draws per frame, and why some are not batched: %s", b);
 }
 void egl_host_memory(void) {
   size_t ours, driver, all;

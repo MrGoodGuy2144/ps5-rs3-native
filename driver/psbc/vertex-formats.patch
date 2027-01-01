@@ -1,0 +1,28 @@
+--- a/psbc_compile.h
++++ b/psbc_compile.h
+@@ -115,6 +115,8 @@
+     PSBC_VERTEX_FORMAT_R8G8B8A8_UINT,
+     PSBC_VERTEX_FORMAT_R8G8_UNORM,
+     PSBC_VERTEX_FORMAT_R8G8_SNORM,
++    /* Plus a pipe_format: the block of all 8 and 16 bit array formats. */
++    PSBC_VERTEX_FORMAT_PIPE = 0x100,
+ } PsbcVertexFormat;
+ 
+ typedef struct {
+--- a/psbc_compile.c
++++ b/psbc_compile.c
+@@ -2326,8 +2326,14 @@
+     MESA_SHADER_GEOMETRY
+ };
+ 
++_Static_assert(PIPE_FORMAT_R16_UINT == 45 && PIPE_FORMAT_R16_FLOAT == 53 && PIPE_FORMAT_R16G16B16A16_UNORM == 60 &&
++               PIPE_FORMAT_R16_SSCALED == 69 && PIPE_FORMAT_R8_UINT == 73 && PIPE_FORMAT_R8G8B8A8_USCALED == 92 &&
++               PIPE_FORMAT_R8G8B8A8_SSCALED == 96, "pipe_format differs from the driver's");
+ static enum pipe_format psbc_vertex_pipe_format(PsbcVertexFormat format)
+ {
++    if (format >= PSBC_VERTEX_FORMAT_PIPE + PIPE_FORMAT_R16_UINT &&
++        format <= PSBC_VERTEX_FORMAT_PIPE + PIPE_FORMAT_R8G8B8A8_SSCALED)
++        return (enum pipe_format)(format - PSBC_VERTEX_FORMAT_PIPE);
+     switch (format) {
+     case PSBC_VERTEX_FORMAT_R32_FLOAT: return PIPE_FORMAT_R32_FLOAT;
+     case PSBC_VERTEX_FORMAT_R32G32_FLOAT: return PIPE_FORMAT_R32G32_FLOAT;

@@ -1,0 +1,262 @@
+From 6ed9767506c59bc5914b9e4e13e8e70e032dc237 Mon Sep 17 00:00:00 2001
+From: MrGoodGuy2144 <58582841+MrGoodGuy2144@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 01:24:27 -0500
+Subject: [PATCH] Batch draws that only read storage buffers, and multi-draws;
+ fetch every small vertex format
+
+RS3's world shaders read one storage buffer, so the CPU waited for the GPU after every draw, and it converted
+most vertices to floats itself.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gallium/ps5/ps5_screen.c           | 94 +++++++++++++++++++++++---
+ src/platform/ps5_agc_runtime_backend.c |  1 +
+ src/platform/ps5_fast.h                | 12 +++-
+ 3 files changed, 98 insertions(+), 9 deletions(-)
+
+diff --git a/src/gallium/ps5/ps5_screen.c b/src/gallium/ps5/ps5_screen.c
+index ca1ec3a..3512860 100644
+--- a/src/gallium/ps5/ps5_screen.c
++++ b/src/gallium/ps5/ps5_screen.c
+@@ -593,6 +593,7 @@ struct ps5_shader {
+    struct ps5_shader_variant *variants;
+    struct ps5_shader_variant *active;
+    uint64_t last_batch; /* number of the youngest batch that may use it */
++   bool storage_read_only; /* has storage buffers, no images, and writes nothing */
+    /* While set, a missing variant is only noted here. The draw then gives up
+     * the queue's lock, compiles, and starts again. */
+    struct ps5_variant_request *request;
+@@ -1592,9 +1593,21 @@ ps5_sampled_texture_format(enum pipe_format format)
+            ps5_core_sampled_texture_format(format));
+ }
+ 
++/* One block in both copies of pipe_format: every 8 and 16 bit array format. */
++_Static_assert(PIPE_FORMAT_R16_UINT == 45 && PIPE_FORMAT_R16_FLOAT == 53 && PIPE_FORMAT_R16G16B16A16_UNORM == 60 &&
++               PIPE_FORMAT_R16_SSCALED == 69 && PIPE_FORMAT_R8_UINT == 73 && PIPE_FORMAT_R8G8B8A8_USCALED == 92 &&
++               PIPE_FORMAT_R8G8B8A8_SSCALED == 96, "pipe_format differs from the shader compiler's");
++static bool
++ps5_small_vertex_format(enum pipe_format format)
++{
++   return PS5_FAST(VERTEX) && format >= PIPE_FORMAT_R16_UINT && format <= PIPE_FORMAT_R8G8B8A8_SSCALED;
++}
++
+ static bool
+ ps5_packed_vertex_format(enum pipe_format format)
+ {
++   if (ps5_small_vertex_format(format))
++      return true;
+    switch (format) {
+    case PIPE_FORMAT_R8G8B8A8_SNORM:
+    case PIPE_FORMAT_R16G16_UNORM:
+@@ -3299,6 +3312,48 @@ ps5_shader_uses_storage(const struct ps5_shader *shader)
+    return shader && (shader->nir->info.num_ssbos || shader->nir->info.num_images);
+ }
+ 
++/* Storage buffers that are only read are like constant buffers: pinned by the
++ * batch, and no CPU cache line can be older than the GPU's data. */
++static bool
++ps5_shader_storage_read_only(const nir_shader *nir)
++{
++   if (!nir->info.num_ssbos || nir->info.num_images || nir->info.writes_memory)
++      return false;
++   nir_foreach_function_impl(impl, nir)
++      nir_foreach_block(block, impl)
++         nir_foreach_instr(instr, block) {
++            if (instr->type == nir_instr_type_call)
++               return false;
++            if (instr->type != nir_instr_type_intrinsic)
++               continue;
++            const nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
++            switch (intr->intrinsic) {
++            case nir_intrinsic_store_ssbo:
++            case nir_intrinsic_ssbo_atomic:
++            case nir_intrinsic_ssbo_atomic_swap:
++            case nir_intrinsic_store_global:
++            case nir_intrinsic_global_atomic:
++            case nir_intrinsic_global_atomic_swap:
++            case nir_intrinsic_deref_atomic:
++            case nir_intrinsic_deref_atomic_swap:
++               return false;
++            case nir_intrinsic_store_deref:
++               if (nir_deref_mode_may_be(nir_src_as_deref(intr->src[0]), nir_var_mem_ssbo | nir_var_mem_global))
++                  return false;
++               break;
++            default:
++               break;
++            }
++         }
++   return true;
++}
++
++static bool
++ps5_batch_storage(const struct ps5_shader *shader)
++{
++   return PS5_FAST(STORAGE) && shader && shader->storage_read_only;
++}
++
+ 
+ static bool
+ ps5_image_view_incomplete(const struct pipe_image_view *view)
+@@ -3416,7 +3471,11 @@ ps5_prepare_fragment_storage(struct ps5_context *context, uint32_t *user_data,
+       uint32_t *srd = (uint32_t *)table->data + i * 4;
+       srd[0] = address; srd[1] = address >> 32;
+       srd[2] = bound->buffer_size; srd[3] = UINT32_C(0x31016fac);
+-      ps5_flush_gpu_data((void *)address, bound->buffer_size);
++      /* As vertex buffers: ordinary ones were written back where written. */
++      if (!ps5_batch_storage(context->fs))
++         ps5_flush_gpu_data((void *)address, bound->buffer_size);
++      else if (!PS5_FAST(BUFFERS) || resource->external_cpu_access)
++         ps5_publish((void *)address, bound->buffer_size, 0);
+    }
+    for (unsigned i = 0; i < images; ++i) {
+       const struct pipe_image_view *view = &context->fragment_images[i];
+@@ -3592,7 +3651,9 @@ ps5_publish_descriptors(const struct ps5_context *context, const struct ps5_shad
+                         unsigned slot, size_t prefix)
+ {
+    const uint8_t *data = ((struct ps5_resource *)context->descriptor_storage[slot])->data;
+-   if (!ps5_tight_descriptors(context, shader)) {
++   if (!ps5_tight_descriptors(context, shader) &&
++       !(PS5_FAST(RANGES) && slot == 1 && ps5_batch_storage(shader) &&
++         !context->gs && !context->tcs && !context->tes)) {
+       ps5_flush_gpu_data(data, prefix);
+       return;
+    }
+@@ -12230,6 +12291,8 @@ ps5_record_framebuffer_fallback(struct ps5_context *context, const unsigned key[
+ static bool
+ ps5_batch_eligibility(struct ps5_context *context, unsigned rejects)
+ {
++   if (ps5_times_on)
++      __atomic_fetch_add(&ps5_batch_counts[rejects ? ffs(rejects) : 0], 1, __ATOMIC_RELAXED);
+    if (!rejects)
+       context->batch_eligible++;
+    else
+@@ -12274,7 +12337,7 @@ ps5_multidraw_eligible(struct ps5_context *context,
+        (info->index_size && !info->index.resource))
+       rejects |= BITFIELD_BIT(PS5_BATCH_REJECT_INPUT - 1);
+    if (!context->vs || !context->fs || context->gs ||
+-       (context->fs && ps5_shader_uses_storage(context->fs)) ||
++       (context->fs && ps5_shader_uses_storage(context->fs) && !ps5_batch_storage(context->fs)) ||
+        (context->vs && ps5_shader_uses_storage(context->vs)))
+       rejects |= BITFIELD_BIT(PS5_BATCH_REJECT_SHADER - 1);
+    if (context->stream_output_target_count || context->render_condition_query)
+@@ -12471,7 +12534,7 @@ ps5_batch_copy_descriptors(struct pipe_context *base,
+ 
+ #define PS5_BATCH_RESOURCE_COUNT (PIPE_MAX_ATTRIBS + \
+    2 * PS5_MAX_CONSTANT_BUFFERS + 2 * PS5_MAX_TEXTURE_UNITS + \
+-   PS5_MAX_RENDER_TARGETS + 4)
++   PS5_MAX_RENDER_TARGETS + PS5_COMPUTE_STORAGE_SLOTS + 4)
+ 
+ static unsigned
+ ps5_batch_retain_resources(const struct ps5_context *context,
+@@ -12512,6 +12575,10 @@ ps5_batch_retain_resources(const struct ps5_context *context,
+             pipe_resource_reference(&retained[retained_count++], context->constants[stage][binding].buffer);
+       }
+    }
++   /* Writing shaders never get here: see ps5_multidraw_eligible(). */
++   for (unsigned i = 0; i < MIN2(ps5_shader_storage_count(context->fs), PS5_COMPUTE_STORAGE_SLOTS); ++i)
++      if (context->fragment_buffers[i].buffer)
++         pipe_resource_reference(&retained[retained_count++], context->fragment_buffers[i].buffer);
+    const struct ps5_shader *texture_stages[] = {context->vs, context->fs};
+    for (unsigned stage = 0; stage < ARRAY_SIZE(texture_stages); ++stage) {
+       if (!texture_stages[stage])
+@@ -13968,6 +14035,11 @@ ps5_draw_vbo(struct pipe_context *base, const struct pipe_draw_info *info,
+    }
+ 
+ #ifdef PS5_DEFERRED_DRAW_BATCH
++   if (PS5_FAST(STORAGE) && num_draws > 1 && !context->legacy_primitive_conversion &&
++       ps5_multidraw_eligible(context, info, indirect, draws, num_draws)) {
++      util_draw_multi(base, info, drawid_offset, indirect, draws, num_draws); /* each joins the batch */
++      return;
++   }
+    if (!context->legacy_primitive_conversion &&
+        ps5_try_deferred_draw(base, info, drawid_offset, indirect, draws, num_draws))
+       return;
+@@ -15227,7 +15299,10 @@ ps5_vertex_format(enum pipe_format format, PsbcVertexFormat *out)
+       *out = PSBC_VERTEX_FORMAT_B10G10R10A2_SSCALED;
+       return PS5_ENABLE_PACKED_VERTEX_CANDIDATE;
+    default:
+-      return false;
++      if (!ps5_small_vertex_format(format))
++         return false;
++      *out = (PsbcVertexFormat)(PSBC_VERTEX_FORMAT_PIPE + format);
++      return PS5_ENABLE_PACKED_VERTEX_CANDIDATE;
+    }
+ }
+ 
+@@ -15284,7 +15359,7 @@ ps5_vertex_format_alignment(enum pipe_format format)
+    case PIPE_FORMAT_R64G64B64A64_FLOAT:
+       return 8;
+    default:
+-      return 4;
++      return ps5_small_vertex_format(format) ? util_format_get_component_bits(format, UTIL_FORMAT_COLORSPACE_RGB, 0) / 8 : 4;
+    }
+ }
+ 
+@@ -16966,8 +17041,8 @@ ps5_set_shader_buffers(struct pipe_context *base, mesa_shader_stage stage,
+          return;
+    }
+    /* Validate the entire update before releasing any previously owned buffer. */
+-   /* Storage-consuming draws/dispatches finish synchronously. Deferred
+-    * draws exclude storage shaders and retain their other resource bindings;
++   /* Storage-writing draws/dispatches finish synchronously. Deferred draws only
++    * read storage, and retain the buffers with their other resource bindings;
+     * changing a storage binding cannot invalidate a queued descriptor. */
+    for (unsigned i = 0; i < count; ++i) {
+       struct pipe_shader_buffer *bound = &bound_buffers[start + i];
+@@ -17670,6 +17745,9 @@ ps5_create_shader_state(struct pipe_screen *screen,
+    shader->stage = stage;
+    shader->nir = templ->ir.nir;
+    shader->serial = ps5_next_shader_serial();
++   shader->storage_read_only = stage == PSBC_STAGE_FRAGMENT && ps5_shader_storage_read_only(shader->nir);
++   if (stage == PSBC_STAGE_FRAGMENT && shader->nir->info.num_ssbos)
++      printf("[ps5-gallium] fragment storage: %s\n", shader->storage_read_only ? "only read" : "written");
+    if (ps5_trace)
+       printf("[ps5-gallium] shader %u stage %u is \"%.40s\" \"%.40s\"\n", (unsigned)shader->serial, stage,
+              shader->nir->info.name ? shader->nir->info.name : "", shader->nir->info.label ? shader->nir->info.label : "");
+diff --git a/src/platform/ps5_agc_runtime_backend.c b/src/platform/ps5_agc_runtime_backend.c
+index 7deb81b..422d575 100644
+--- a/src/platform/ps5_agc_runtime_backend.c
++++ b/src/platform/ps5_agc_runtime_backend.c
+@@ -160,6 +160,7 @@ static PS5_STATE_LOCAL struct ps5_agc_backend_draw_state ps5_agc_draw_state = {
+ unsigned ps5_fast = PS5_FAST_DEFAULT, ps5_fast_clwb;
+ struct ps5_opengl_times ps5_times;
+ int ps5_times_on;
++uint64_t ps5_batch_counts[8];
+ 
+ void
+ ps5_opengl_set_fast(unsigned bits)
+diff --git a/src/platform/ps5_fast.h b/src/platform/ps5_fast.h
+index 98ee86e..ffd60e4 100644
+--- a/src/platform/ps5_fast.h
++++ b/src/platform/ps5_fast.h
+@@ -41,9 +41,16 @@ enum {
+     /* Compile shaders and wait for the GPU without holding the lock that every
+      * context needs for a draw. */
+     PS5_FAST_LOCK = 2048,
++    /* Batch draws whose fragment shader only reads its storage buffers, and the
++     * single draws of a multi-draw: without it the CPU waits for each. */
++    PS5_FAST_STORAGE = 4096,
++    /* Every 8 and 16 bit vertex format is fetched by the GPU, not converted by
++     * the CPU. Read when the first context is made. */
++    PS5_FAST_VERTEX = 8192,
+ };
+ #ifndef PS5_FAST_DEFAULT
+-#define PS5_FAST_DEFAULT (63u | PS5_FAST_GROUP | PS5_FAST_BC | PS5_FAST_LOCK)
++#define PS5_FAST_DEFAULT (63u | PS5_FAST_GROUP | PS5_FAST_BC | PS5_FAST_LOCK | \
++                          PS5_FAST_STORAGE | PS5_FAST_VERTEX)
+ #endif
+ extern unsigned ps5_fast;       /* the bits above */
+ extern unsigned ps5_fast_clwb;  /* 1 if chosen and the CPU has it */
+@@ -101,6 +108,9 @@ struct ps5_opengl_times {
+ };
+ extern struct ps5_opengl_times ps5_times;
+ extern int ps5_times_on;
++/* Draws that could be batched, then the reasons of those that could not:
++ * input, shader, query, framebuffer, depth, vertex, texture. */
++extern uint64_t ps5_batch_counts[8];
+ /* Copies and clears the times, then turns the measurement on or off. */
+ extern void ps5_opengl_times(struct ps5_opengl_times *out, int on);
+ static inline uint64_t ps5_time_begin(void) { return ps5_times_on ? __builtin_ia32_rdtsc() : 0; }
+-- 
+2.98.0
+
