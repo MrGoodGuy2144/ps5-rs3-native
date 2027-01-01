@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include "core_internal.h"
 #include "browser.h"
+#include "signin.h"
 #include "start_settings.h"
 #include "disk.h"
 #include "sce.h"
@@ -50,6 +51,18 @@ static void close_app(void) {
   core_flush();
   if (sceSystemServiceLoadExec("exit", NULL) >= 0) sleep(10); /* the system ends the process meanwhile */
   _exit(0);
+}
+
+static void put_own(const char* line) { put(g_env, line); }
+/* The screen was opened for our own pages; the client wants to open it itself, in a fresh process. */
+static void restart_app(void) {
+  core_flush();
+  int e = sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
+  if (e >= 0) sleep(20);
+  core_log_sync("the app does not start itself again (%#x)", (unsigned)e);
+  core_notify("You are signed in. Please start RuneScape again.");
+  sleep(3);
+  close_app();
 }
 
 static int same_file(const char* a, const char* b) {
@@ -176,6 +189,11 @@ int main(void) {
 
   const char* wish = core_getenv("RS3N_BROWSER");
   if (wish && *wish == '1') { browser_test(); close_app(); }
+  switch (signin(core_getenv("JX_SESSION_ID") != NULL, put_own)) {
+    case SIGNIN_LEAVE: close_app(); break;
+    case SIGNIN_RESTART: restart_app(); break;
+    default: break;
+  }
   settings_restore();
   settings_start();
   core_counts_start();

@@ -9,7 +9,7 @@
 
 /* Panel geometry in 1080p pixels; larger outputs use whole multiples. */
 #define MENU_WIDTH 1100u
-#define MENU_HEIGHT 700u
+#define MENU_HEIGHT 764u
 #define MENU_LEFT 48
 #define MENU_ROW_TOP 112
 #define MENU_ROW_HEIGHT 64
@@ -30,6 +30,8 @@
 #define COLOR_ON 0x7ed37eu
 #define COLOR_OFF 0xd98b7au
 
+static const struct { const char *name, *label; } accounts[GAME_MENU_ACCOUNTS] = {
+    {"keep", "STAY SIGNED IN"}, {"choose", "CHOOSE CHARACTER"}, {"sign_out", "SIGN OUT"}};
 static const char *const setting_names[] = {"fps", "camera_invert_x", "camera_invert_y"};
 
 static const struct { const char *name, *label; unsigned short width, height; } window_sizes[GAME_MENU_WINDOW_SIZES] = {
@@ -67,6 +69,8 @@ void game_menu_settings_parse(struct game_menu_settings *settings, const char *t
                 settings->window = i;
         if (used == 15 && !memcmp(text, "refresh_rate=60", 15)) settings->hz60 = 1;
         if (used == 16 && !memcmp(text, "refresh_rate=120", 16)) settings->hz60 = 0;
+        for (unsigned i = 0; used > 8 && !memcmp(text, "account=", 8) && i < GAME_MENU_ACCOUNTS; i++)
+            if (used - 8 == strlen(accounts[i].name) && !memcmp(text + 8, accounts[i].name, used - 8)) settings->account = i;
         if (!end) return;
         text += line + 1;
         size -= line + 1;
@@ -96,6 +100,8 @@ int game_menu_settings_save(const struct game_menu_settings *settings, const cha
     size += snprintf(text + size, sizeof(text) - size, "window_size=%s\n",
                      window_sizes[copy.window < GAME_MENU_WINDOW_SIZES ? copy.window : GAME_MENU_WINDOW_DEFAULT].name);
     size += snprintf(text + size, sizeof(text) - size, "refresh_rate=%s\n", copy.hz60 ? "60" : "120");
+    if (copy.account && copy.account < GAME_MENU_ACCOUNTS)
+        size += snprintf(text + size, sizeof(text) - size, "account=%s\n", accounts[copy.account].name);
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666), error = 0;
     if (fd < 0) return errno;
     ssize_t written = write(fd, text, size);
@@ -122,6 +128,11 @@ static unsigned activate(struct game_menu *menu, uint32_t pressed)
     if (menu->row == GAME_MENU_ROW_REFRESH)
     {
         menu->settings.hz60 ^= 1;
+        return GAME_MENU_REDRAW | GAME_MENU_SETTINGS;
+    }
+    if (menu->row == GAME_MENU_ROW_ACCOUNT)
+    {
+        menu->settings.account = (menu->settings.account + (pressed & PAD_LEFT ? GAME_MENU_ACCOUNTS - 1 : 1)) % GAME_MENU_ACCOUNTS;
         return GAME_MENU_REDRAW | GAME_MENU_SETTINGS;
     }
     if (menu->row <= GAME_MENU_ROW_INVERT_Y)
@@ -322,6 +333,7 @@ static void draw_main(const struct canvas *c, const struct game_menu *menu)
         {"Invert camera up / down", "Swaps the up and down camera directions on the stick."},
         {"Window size", "Smaller: faster and larger text, but less sharp."},
         {"Refresh rate", "Applies at the next start of the app."},
+        {"Account", "Happens at the next start of the app."},
         {"Controls", "Shows what every button does."},
         {"Close menu", "Back to the game."},
     };
@@ -352,6 +364,11 @@ static void draw_main(const struct canvas *c, const struct game_menu *menu)
             const char *value = settings.hz60 ? "60 Hz" : "120 Hz";
             draw_text(c, MENU_WIDTH - MENU_LEFT - text_width(value, 1), top + 40, value, 1, COLOR_ON);
         }
+        if (i == GAME_MENU_ROW_ACCOUNT)
+        {
+            const char *value = accounts[settings.account % GAME_MENU_ACCOUNTS].label;
+            draw_text(c, MENU_WIDTH - MENU_LEFT - text_width(value, 1), top + 40, value, 1, settings.account ? COLOR_OFF : COLOR_ON);
+        }
     }
     draw_text(c, MENU_LEFT, MENU_ROW_TOP + GAME_MENU_ROWS * MENU_ROW_HEIGHT + 60, rows[menu->row].help, 0, COLOR_DIM);
 }
@@ -376,6 +393,11 @@ static void draw_controls(const struct canvas *c, const struct padmap_profile *p
         draw_text(c, x, baseline, row.button, 0, COLOR_DIM);
         draw_text(c, x + CONTROLS_COLUMN - 28 - text_width(row.action, 0), baseline, row.action, 0, COLOR_TEXT);
     }
+}
+
+static void to_rgba(uint32_t *out, size_t count)
+{
+    for (size_t i = 0; i < count; i++) out[i] = 0xff000000u | (out[i] & 255) << 16 | (out[i] & 0xff00) | (out[i] >> 16 & 255);
 }
 
 int game_menu_render(unsigned layer, const struct game_menu *menu, const struct padmap_profile *profile, unsigned fps,
@@ -405,6 +427,30 @@ int game_menu_render(unsigned layer, const struct game_menu *menu, const struct 
         else draw_main(&canvas, menu);
         draw_text(&canvas, MENU_LEFT, MENU_HEIGHT - 24, footer, 0, COLOR_DIM);
     }
-    for (size_t i = 0; i < (size_t)w * h; i++) out[i] = 0xff000000u | (out[i] & 255) << 16 | (out[i] & 0xff00) | (out[i] >> 16 & 255);
+    to_rgba(out, (size_t)w * h);
     return 0;
+}
+
+void game_menu_page_size(unsigned *w, unsigned *h) { *w = MENU_WIDTH; *h = MENU_HEIGHT; }
+
+void game_menu_render_page(const char *title, const char *const *line, int lines, int choice, const char *footer,
+                           unsigned w, unsigned h, uint32_t *out)
+{
+    struct canvas canvas = {out, (int)w, (int)h, 1};
+    int step = choice >= 0 ? 48 : 44;
+    draw_frame(&canvas, MENU_WIDTH, MENU_HEIGHT);
+    draw_text(&canvas, MENU_LEFT, 58, title, 1, COLOR_TITLE);
+    fill(&canvas, MENU_LEFT, 80, MENU_WIDTH - 2 * MENU_LEFT, 2, COLOR_BORDER);
+    for (int i = 0; i < lines; i++)
+    {
+        int top = MENU_ROW_TOP + i * step;
+        if (i == choice)
+        {
+            fill(&canvas, MENU_LEFT - 20, top, MENU_WIDTH - 2 * (MENU_LEFT - 20), step - 4, COLOR_SELECTED);
+            fill(&canvas, MENU_LEFT - 20, top, 6, step - 4, COLOR_TITLE);
+        }
+        draw_text(&canvas, MENU_LEFT, top + 32, line[i], 0, COLOR_TEXT);
+    }
+    draw_text(&canvas, MENU_LEFT, MENU_HEIGHT - 24, footer, 0, COLOR_DIM);
+    to_rgba(out, (size_t)w * h);
 }

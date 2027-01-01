@@ -13,7 +13,7 @@ enum game_menu_page { GAME_MENU_MAIN, GAME_MENU_CONTROLS };
 enum game_menu_row
 {
     GAME_MENU_ROW_FPS, GAME_MENU_ROW_INVERT_X, GAME_MENU_ROW_INVERT_Y, GAME_MENU_ROW_WINDOW,
-    GAME_MENU_ROW_REFRESH, GAME_MENU_ROW_CONTROLS, GAME_MENU_ROW_CLOSE, GAME_MENU_ROWS
+    GAME_MENU_ROW_REFRESH, GAME_MENU_ROW_ACCOUNT, GAME_MENU_ROW_CONTROLS, GAME_MENU_ROW_CLOSE, GAME_MENU_ROWS
 };
 /* What one pad sample did. CONSUMED samples must not reach the game. */
 enum { GAME_MENU_CONSUMED = 1, GAME_MENU_OPENED = 2, GAME_MENU_CLOSED = 4,
@@ -24,7 +24,9 @@ enum { GAME_MENU_LAYER_MENU = PS5_SDL_LAYER_MENU, GAME_MENU_LAYER_FPS = PS5_SDL_
  * hz60: 60 Hz output instead of 120, read once when the app starts. */
 #define GAME_MENU_WINDOW_SIZES 6u
 #define GAME_MENU_WINDOW_DEFAULT 2u /* 1920 x 1080 */
-struct game_menu_settings { unsigned char fps, invert_x, invert_y, window, hz60; };
+/* account: what the next start does; signin.c sets it back. */
+enum { GAME_MENU_ACCOUNT_KEEP, GAME_MENU_ACCOUNT_CHOOSE, GAME_MENU_ACCOUNT_SIGN_OUT, GAME_MENU_ACCOUNTS };
+struct game_menu_settings { unsigned char fps, invert_x, invert_y, window, hz60, account; };
 struct game_menu
 {
     struct game_menu_settings settings;
@@ -48,4 +50,8 @@ void game_menu_layout(unsigned layer, unsigned surface_w, unsigned surface_h,
 /* w * h RGBA pixels, with the size game_menu_layout() gave. */
 int game_menu_render(unsigned layer, const struct game_menu *menu, const struct padmap_profile *profile, unsigned fps,
                      unsigned w, unsigned h, uint32_t *out);
+/* A page in the same style, for the time before the client starts. choice: the marked line, or -1. */
+void game_menu_page_size(unsigned *w, unsigned *h);
+void game_menu_render_page(const char *title, const char *const *line, int lines, int choice, const char *footer,
+                           unsigned w, unsigned h, uint32_t *out);
 #endif

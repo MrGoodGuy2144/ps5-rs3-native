@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "sdl_local.h"
 #include "sdl_menu.h"
 #include "sdl_padmap.h"
@@ -200,6 +201,12 @@ static int menu_takes(const struct input_event *event, uint64_t now)
     pthread_mutex_unlock(&menu_lock);
     /* Let go of everything the game holds, then ignore the pad until the button that did it is up. */
     if (result & (GAME_MENU_OPENED | GAME_MENU_CLOSED)) release_pad();
+    if (result & GAME_MENU_CLOSED && settings.account == GAME_MENU_ACCOUNT_SIGN_OUT)
+    {
+        char path[300];
+        snprintf(path, sizeof(path), "%s/signin.txt", con_data_dir());   /* at once; the game goes on until it ends */
+        con_log("sdl: signed out, result %d", unlink(path));
+    }
     if (result & GAME_MENU_SETTINGS)
     {
         int error = game_menu_settings_save(&settings, menu_path);
