@@ -8,6 +8,7 @@ four objects that are rebuilt with `patches/` and `psbc/`:
 - `0009`: draws whose fragment shader only reads storage buffers join batches, as do multi-draws (switch 4096), and the GPU
   fetches every 8 and 16 bit vertex format (switch 8192). `psbc/vertex-formats.patch` adds those formats to the shader compiler.
 - `0010`: the GPU resolves 4x float color and 4x depth (switch 16384).
+- `0011`: strips and fans join batches, and less work per draw (part of switch 4096).
 - `9001`: off-screen surfaces up to 3840x2160 in every screen mode, because the client's window is one (src/ps5/egl.c).
 
 `make driver` (build.sh) makes `.local/gl-sdk`, and `make app` does it when needed. It needs two things, by default links:
