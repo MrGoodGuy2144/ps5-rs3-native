@@ -1,0 +1,66 @@
+From 0eaa24779174878eace42462fda6d30c53180cfc Mon Sep 17 00:00:00 2001
+From: MrGoodGuy2144 <58582841+MrGoodGuy2144@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 02:04:34 -0500
+Subject: [PATCH] The wait for a finished image uses a new number each time
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/platform/ps5_agc_runtime_backend.c | 21 ++++++++++++++++-----
+ 1 file changed, 16 insertions(+), 5 deletions(-)
+
+diff --git a/src/platform/ps5_agc_runtime_backend.c b/src/platform/ps5_agc_runtime_backend.c
+index 422d575..bc4b9aa 100644
+--- a/src/platform/ps5_agc_runtime_backend.c
++++ b/src/platform/ps5_agc_runtime_backend.c
+@@ -340,6 +340,17 @@ ps5_agc_emit_occlusion_sample(struct ps5_agc_command_buffer *command,
+           ps5_agc_emit(command, (uint32_t)(address >> 32));
+ }
+ 
++/* A new number for each wait on the GPU: the memory is used again, and the
++ * number of the last use can still be in a cache of the GPU. A fixed one would
++ * end the wait at once, and the next draw would read an unfinished image. */
++static uint32_t
++ps5_agc_wait_value(void)
++{
++   static uint32_t last;
++   const uint32_t value = __atomic_add_fetch(&last, 1, __ATOMIC_RELAXED);
++   return value ? value : __atomic_add_fetch(&last, 1, __ATOMIC_RELAXED);
++}
++
+ static bool
+ ps5_agc_emit_texture_barrier(struct ps5_agc_command_buffer *command)
+ {
+@@ -376,16 +387,16 @@ ps5_agc_emit_texture_barrier(struct ps5_agc_command_buffer *command)
+    uintptr_t fence = ((uintptr_t)command->down - 64u) & ~(uintptr_t)63u;
+    uint32_t *scratch = (uint32_t *)fence;
+    command->down = scratch;
+-   *scratch = 0;
++   const uint32_t value = ps5_agc_wait_value();
+    memcpy(command->up, release_mem, sizeof(color_release));
+    command->up[2] = UINT32_C(0x23000000); /* MEM, write-confirm, value32. */
+    command->up[3] = (uint32_t)fence;
+    command->up[4] = (uint32_t)(fence >> 32);
+-   command->up[5] = 1;
++   command->up[5] = value;
+    command->up += sizeof(color_release) / sizeof(color_release[0]);
+    const uint32_t wait[] = {
+       PS5_AGC_PKT3(0x3c, 5), UINT32_C(0x13), /* memory, equal, ME */
+-      (uint32_t)fence, (uint32_t)(fence >> 32), 1, UINT32_MAX, 4,
++      (uint32_t)fence, (uint32_t)(fence >> 32), value, UINT32_MAX, 4,
+    };
+    memcpy(command->up, wait, sizeof(wait));
+    command->up += sizeof(wait) / sizeof(wait[0]);
+@@ -1036,8 +1047,8 @@ ps5_agc_compute_queue_locked(const agc_api_t *agc, const PsbcShaderOutput *shade
+    };
+    volatile uint32_t *fence = (volatile uint32_t *)(memory + 0x3f80);
+    volatile uint64_t *marker = (volatile uint64_t *)(memory + 0x3fc0);
+-   const uint32_t expected = UINT32_C(0x43535035);
+-   bool ok = ps5_agc_compute_wait(&command, fence, 1, true) &&
++   const uint32_t expected = ps5_agc_wait_value();
++   bool ok = ps5_agc_compute_wait(&command, fence, ps5_agc_wait_value(), true) &&
+       agc->set_sh(&command, program->registers, 8) &&
+       agc->set_sh_direct(&command, 0x218, &tmpring_size, 1) &&
+       agc->set_sh_direct(&command, 0x240, user_data, m->user_sgpr_count) &&
+-- 
+2.98.0
+
