@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include "core_internal.h"
 #include "browser.h"
+#include "client.h"
 #include "signin.h"
 #include "start_settings.h"
 #include "disk.h"
@@ -60,7 +61,7 @@ static void restart_app(void) {
   int e = sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
   if (e >= 0) sleep(20);
   core_log_sync("the app does not start itself again (%#x)", (unsigned)e);
-  core_notify("You are signed in. Please start RuneScape again.");
+  core_notify("Ready. Please start RuneScape again.");
   sleep(3);
   close_app();
 }
@@ -194,6 +195,14 @@ int main(void) {
     case SIGNIN_RESTART: restart_app(); break;
     default: break;
   }
+  struct client_offer offer;
+  if (start_settings_renew(GUEST_DIR "/args.txt", &offer)) core_log_sync("the last start settings are used; old ones can end with \"this session has ended\"");
+  switch (client_update(&offer)) {
+    case CLIENT_LEAVE: close_app(); break;
+    case CLIENT_RESTART: restart_app(); break;
+    default: break;
+  }
+  client_watch();
   settings_restore();
   settings_start();
   core_counts_start();
@@ -201,7 +210,6 @@ int main(void) {
   disk_start();
   if (g_debug) core_watch_start();
   char* argv[MAX_LINES + 2] = {GUEST_DIR "/client/rs2client"};
-  if (start_settings_renew(GUEST_DIR "/args.txt")) core_log_sync("the last start settings are used; old ones can end with \"this session has ended\"");
   lines = read_lines(GUEST_DIR "/args.txt", 1, &nargs);
   if (nargs > MAX_LINES) nargs = MAX_LINES;
   for (int i = 0; i < nargs; ++i) argv[i + 1] = lines[i];

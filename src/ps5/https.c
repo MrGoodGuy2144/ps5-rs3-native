@@ -51,7 +51,7 @@ int https_ask(const char* url, const char* const* headers, const char* body, cha
     *n = length;
   } else {
     while (*n < room) {
-      DO("answer", sceHttp2ReadData(request, got + *n, room - *n));
+      DO("answer", sceHttp2ReadData(request, got + *n, room - *n < 65536 ? room - *n : 65536));
       if (!e) break;
       *n += (size_t)e;
     }

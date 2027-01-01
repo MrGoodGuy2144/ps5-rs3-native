@@ -25,7 +25,8 @@ static int get(const char** step, int* code) {
   return -1;
 }
 
-int start_settings_renew(const char* file) {
+int start_settings_renew(const char* file, struct client_offer* offer) {
+  memset(offer, 0, sizeof *offer);
   const char* step = "";
   char next[300];
   int code = 0, n = get(&step, &code);
@@ -33,6 +34,7 @@ int start_settings_renew(const char* file) {
   if (n < 0) { core_log_sync("start settings: not renewed, %s failed (%#x)", step, (unsigned)code); return -1; }
   size_t size = start_settings_parse(g_answer, (size_t)n, g_lines, sizeof g_lines);
   if (!size) { core_log_sync("start settings: not renewed, unexpected answer from Jagex (%d bytes)", n); return -1; }
+  if (start_settings_offer(g_answer, (size_t)n, offer)) core_log_sync("start settings: they do not say which client belongs to them");
   snprintf(next, sizeof next, "%s.new", file);
   int fd = open(next, O_WRONLY | O_CREAT | O_TRUNC, 0644), bad = fd < 0 || write(fd, g_lines, size) != (ssize_t)size;
   if (fd >= 0 && close(fd)) bad = 1;
