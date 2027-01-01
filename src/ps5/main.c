@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include "core_internal.h"
+#include "browser.h"
 #include "start_settings.h"
 #include "disk.h"
 #include "sce.h"
@@ -173,6 +174,8 @@ int main(void) {
     core_log_sync("now the client");
   }
 
+  const char* wish = core_getenv("RS3N_BROWSER");
+  if (wish && *wish == '1') { browser_test(); close_app(); }
   settings_restore();
   settings_start();
   core_counts_start();
