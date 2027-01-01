@@ -1,0 +1,273 @@
+From a85a077a4bda802356f06c625170e3736e4fb0a0 Mon Sep 17 00:00:00 2001
+From: MrGoodGuy2144 <58582841+MrGoodGuy2144@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 01:41:14 -0500
+Subject: [PATCH] Resolve 4x float color and 4x depth on the GPU
+
+At RS3's High setting the CPU averaged a 1920x1080 R11G11B10F picture and copied two depth buffers pixel by
+pixel in every frame: 1.2 frames per second.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gallium/ps5/ps5_screen.c | 194 ++++++++++++++++++++++++-----------
+ src/platform/ps5_fast.h      |   5 +-
+ 2 files changed, 137 insertions(+), 62 deletions(-)
+
+diff --git a/src/gallium/ps5/ps5_screen.c b/src/gallium/ps5/ps5_screen.c
+index 3512860..f6c5d34 100644
+--- a/src/gallium/ps5/ps5_screen.c
++++ b/src/gallium/ps5/ps5_screen.c
+@@ -8380,7 +8380,15 @@ ps5_resolve_depth_stencil_msaa4(struct pipe_context *context,
+           (unsigned)info->dst.box.width > destination->base.width0 ||
+        (uint64_t)(unsigned)info->dst.box.y +
+           (unsigned)info->dst.box.height > destination->base.height0) {
+-      printf("[ps5-gallium] msaa4-resolve depth-stencil rejected\n");
++      printf("[ps5-gallium] msaa4-resolve depth-stencil rejected mask=%x format=%u/%u res=%u/%u samples=%u/%u size=%ux%u/%ux%u "
++             "levels=%u/%u z=%d/%d src=%d,%d %dx%d dst=%d,%d %dx%d filter=%u\n", info->mask, info->src.format, info->dst.format,
++             source ? source->base.format : 0, destination ? destination->base.format : 0,
++             source ? source->base.nr_samples : 0, destination ? destination->base.nr_samples : 0,
++             source ? source->base.width0 : 0, source ? source->base.height0 : 0,
++             destination ? destination->base.width0 : 0, destination ? destination->base.height0 : 0,
++             info->src.level, info->dst.level, info->src.box.z, info->dst.box.z, info->src.box.x, info->src.box.y,
++             info->src.box.width, info->src.box.height, info->dst.box.x, info->dst.box.y, info->dst.box.width,
++             info->dst.box.height, info->filter);
+       return;
+    }
+    src_width = (unsigned)abs(info->src.box.width);
+@@ -8590,6 +8598,125 @@ ps5_replicate_depth_stencil_msaa4(struct pipe_context *context,
+           info->dst.box.width, info->dst.box.height, info->mask);
+ }
+ 
++/* Besides RGBA8: formats whose samples may be averaged as they are. */
++static bool
++ps5_resolve_format(enum pipe_format format)
++{
++   return PS5_FAST(RESOLVE) &&
++          (format == PIPE_FORMAT_R11G11B10_FLOAT || format == PIPE_FORMAT_R16G16B16A16_FLOAT ||
++           format == PIPE_FORMAT_R16G16_FLOAT || format == PIPE_FORMAT_R16_FLOAT ||
++           format == PIPE_FORMAT_R10G10B10A2_UNORM || format == PIPE_FORMAT_R8_UNORM ||
++           format == PIPE_FORMAT_R8G8_UNORM);
++}
++
++/* Draws the checked blit with Mesa's blitter, as part of the batch. */
++static bool
++ps5_blit_gpu_draw(struct ps5_context *context, const struct pipe_blit_info *info,
++                  const struct pipe_scissor_state *clip)
++{
++   if (!context->blitter)
++      context->blitter = util_blitter_create(&context->base);
++   struct blitter_context *blitter = context->blitter;
++   if (!blitter || blitter->running || !util_blitter_is_blit_supported(blitter, info))
++      return false;
++   struct pipe_surface surface;
++   struct pipe_sampler_view templ;
++   util_blitter_default_dst_texture(&surface, info->dst.resource, info->dst.level, info->dst.box.z);
++   util_blitter_default_src_texture(blitter, &templ, info->src.resource, info->src.level);
++   struct pipe_sampler_view *view = context->base.create_sampler_view(
++      &context->base, info->src.resource, &templ);
++   if (!view)
++      return false;
++
++   uint16_t viewport_valid = context->viewport_valid;
++   uint16_t scissor_valid = context->scissor_valid;
++   bool framebuffer_valid = context->framebuffer_valid, queries_enabled = context->queries_enabled;
++   unsigned draws_before = context->draw_calls;
++   util_blitter_save_vertex_buffers(blitter, context->vertex_buffers, context->vertex_buffer_count);
++   util_blitter_save_vertex_elements(blitter, context->vertex_elements);
++   util_blitter_save_vertex_shader(blitter, context->vs);
++   util_blitter_save_tessctrl_shader(blitter, context->tcs);
++   util_blitter_save_tesseval_shader(blitter, context->tes);
++   util_blitter_save_geometry_shader(blitter, context->gs);
++   util_blitter_save_so_targets(blitter, 0, NULL, context->stream_output_primitive);
++   util_blitter_save_rasterizer(blitter, context->rasterizer);
++   util_blitter_save_fragment_shader(blitter, context->fs);
++   util_blitter_save_depth_stencil_alpha(blitter, context->depth_stencil_alpha);
++   util_blitter_save_blend(blitter, context->blend);
++   util_blitter_save_stencil_ref(blitter, &context->stencil_ref);
++   util_blitter_save_viewport(blitter, &context->viewport[0]);
++   util_blitter_save_scissor(blitter, &context->scissor[0]);
++   util_blitter_save_sample_mask(blitter, context->sample_mask, 1);
++   util_blitter_save_framebuffer(blitter, &context->framebuffer);
++   util_blitter_save_fragment_sampler_states(blitter, PS5_MAX_TEXTURE_UNITS, context->samplers[1]);
++   util_blitter_save_fragment_sampler_views(blitter, PS5_MAX_TEXTURE_UNITS, context->sampler_views[1]);
++   /* Framebuffer changes submit prior producers. The deferred draw retains
++    * both textures and uploader storage, and its normal GPU barriers order
++    * sampling after those producers. CPU fallbacks still drain below. */
++   context->deferred_blitter_draw = true;
++   util_blitter_blit_generic(blitter, &surface, &info->dst.box, view, &info->src.box,
++                             info->src.resource->width0, info->src.resource->height0,
++                             info->mask, info->filter, clip,
++                             false, false, 0, NULL);
++   context->deferred_blitter_draw = false;
++   pipe_sampler_view_reference(&view, NULL);
++   context->viewport_valid = viewport_valid;
++   context->scissor_valid = scissor_valid;
++   context->framebuffer_valid = framebuffer_valid;
++   context->queries_enabled = queries_enabled;
++   if (context->draw_calls == draws_before)
++      context->last_draw_status = -30;
++   static unsigned shown; /* only for the log */
++   if (context->last_draw_status != 0 || shown < 12)
++      printf("[ps5-gallium] blit-gpu mask=%x format=%u status=%d draws=%u size=%dx%d\n",
++             info->mask, info->src.format, context->last_draw_status, context->draw_calls - draws_before,
++             info->dst.box.width, info->dst.box.height);
++   ++shown;
++   return true;
++}
++
++/* Sample 0 of a 4x depth buffer, as the CPU path takes it. */
++static bool
++ps5_resolve_gpu_depth(struct ps5_context *context, const struct pipe_blit_info *info)
++{
++   if (!PS5_FAST(RESOLVE) || !PS5_ENABLE_MSAA4_CANDIDATE || !PS5_ENABLE_DEPTH_TEXTURE_CANDIDATE ||
++       !context || !info || !info->src.resource || !info->dst.resource || info->mask != PIPE_MASK_Z ||
++       info->num_window_rectangles || info->alpha_blend || info->swizzle_enable || info->dst_sample ||
++       context->render_condition_query || context->stream_output_target_count ||
++       info->filter != PIPE_TEX_FILTER_NEAREST)
++      return false;
++   const struct ps5_resource *src = (const struct ps5_resource *)info->src.resource;
++   const struct ps5_resource *dst = (const struct ps5_resource *)info->dst.resource;
++   const struct pipe_box *from = &info->src.box, *to = &info->dst.box;
++   if (src == dst || src->base.nr_samples != 4 || src->base.nr_storage_samples != 4 ||
++       dst->base.nr_samples > 1 || dst->base.nr_storage_samples > 1 ||
++       (src->base.format != PIPE_FORMAT_Z32_FLOAT && src->base.format != PIPE_FORMAT_Z32_FLOAT_S8X24_UINT) ||
++       dst->base.format != src->base.format || info->src.format != src->base.format ||
++       info->dst.format != dst->base.format ||
++       src->base.target != PIPE_TEXTURE_2D || dst->base.target != PIPE_TEXTURE_2D ||
++       info->src.level || info->dst.level || dst->base.last_level ||
++       from->z || to->z || from->depth != 1 || to->depth != 1 ||
++       src->depth_staging_size || dst->depth_staging_size || !src->data || !dst->data ||
++       from->width <= 0 || from->height <= 0 || from->width != to->width || from->height != to->height ||
++       from->x < 0 || from->y < 0 || to->x < 0 || to->y < 0 ||
++       (int64_t)from->x + from->width > src->base.width0 || (int64_t)from->y + from->height > src->base.height0 ||
++       (int64_t)to->x + to->width > dst->base.width0 || (int64_t)to->y + to->height > dst->base.height0)
++      return false;
++   struct pipe_scissor_state clip = {
++      .minx = (uint16_t)to->x, .miny = (uint16_t)to->y,
++      .maxx = (uint16_t)(to->x + to->width), .maxy = (uint16_t)(to->y + to->height),
++   };
++   if (info->scissor_enable) {
++      clip.minx = MAX2(clip.minx, info->scissor.minx);
++      clip.miny = MAX2(clip.miny, info->scissor.miny);
++      clip.maxx = MIN2(clip.maxx, info->scissor.maxx);
++      clip.maxy = MIN2(clip.maxy, info->scissor.maxy);
++      if (clip.minx >= clip.maxx || clip.miny >= clip.maxy)
++         return true; /* nothing to copy */
++   }
++   return ps5_blit_gpu_draw(context, info, &clip);
++}
++
+ static bool
+ ps5_blit_gpu_color(struct ps5_context *context, const struct pipe_blit_info *info)
+ {
+@@ -8648,8 +8775,9 @@ ps5_blit_gpu_color(struct ps5_context *context, const struct pipe_blit_info *inf
+        (info->src.format != PIPE_FORMAT_R8G8B8A8_UNORM &&
+         info->src.format != PIPE_FORMAT_R8_UNORM &&
+         info->src.format != PIPE_FORMAT_R8G8_UNORM &&
+-        info->src.format != PIPE_FORMAT_R16G16B16A16_FLOAT) ||
+-       (resolve && info->src.format != PIPE_FORMAT_R8G8B8A8_UNORM))
++        info->src.format != PIPE_FORMAT_R16G16B16A16_FLOAT &&
++        !(resolve && ps5_resolve_format(info->src.format))) ||
++       (resolve && info->src.format != PIPE_FORMAT_R8G8B8A8_UNORM && !ps5_resolve_format(info->src.format)))
+       return false;
+    for (unsigned i = 0; i < 2; ++i) {
+       const struct ps5_resource *r = resources[i];
+@@ -8719,67 +8847,11 @@ ps5_blit_gpu_color(struct ps5_context *context, const struct pipe_blit_info *inf
+        addresses[1] < addresses[0] + spans[0])
+       return false;
+ 
+-   if (!context->blitter)
+-      context->blitter = util_blitter_create(&context->base);
+-   struct blitter_context *blitter = context->blitter;
+-   if (!blitter || blitter->running || !util_blitter_is_blit_supported(blitter, info))
+-      return false;
+-   struct pipe_surface surface;
+-   struct pipe_sampler_view templ;
+-   util_blitter_default_dst_texture(&surface, info->dst.resource, info->dst.level, info->dst.box.z);
+-   util_blitter_default_src_texture(blitter, &templ, info->src.resource, info->src.level);
+-   struct pipe_sampler_view *view = context->base.create_sampler_view(
+-      &context->base, info->src.resource, &templ);
+-   if (!view)
+-      return false;
+-
+-   uint16_t viewport_valid = context->viewport_valid;
+-   uint16_t scissor_valid = context->scissor_valid;
+-   bool framebuffer_valid = context->framebuffer_valid, queries_enabled = context->queries_enabled;
+-   unsigned draws_before = context->draw_calls;
+-   util_blitter_save_vertex_buffers(blitter, context->vertex_buffers, context->vertex_buffer_count);
+-   util_blitter_save_vertex_elements(blitter, context->vertex_elements);
+-   util_blitter_save_vertex_shader(blitter, context->vs);
+-   util_blitter_save_tessctrl_shader(blitter, context->tcs);
+-   util_blitter_save_tesseval_shader(blitter, context->tes);
+-   util_blitter_save_geometry_shader(blitter, context->gs);
+-   util_blitter_save_so_targets(blitter, 0, NULL, context->stream_output_primitive);
+-   util_blitter_save_rasterizer(blitter, context->rasterizer);
+-   util_blitter_save_fragment_shader(blitter, context->fs);
+-   util_blitter_save_depth_stencil_alpha(blitter, context->depth_stencil_alpha);
+-   util_blitter_save_blend(blitter, context->blend);
+-   util_blitter_save_stencil_ref(blitter, &context->stencil_ref);
+-   util_blitter_save_viewport(blitter, &context->viewport[0]);
+-   util_blitter_save_scissor(blitter, &context->scissor[0]);
+-   util_blitter_save_sample_mask(blitter, context->sample_mask, 1);
+-   util_blitter_save_framebuffer(blitter, &context->framebuffer);
+-   util_blitter_save_fragment_sampler_states(blitter, PS5_MAX_TEXTURE_UNITS, context->samplers[1]);
+-   util_blitter_save_fragment_sampler_views(blitter, PS5_MAX_TEXTURE_UNITS, context->sampler_views[1]);
+-   /* Framebuffer changes submit prior producers. The deferred draw retains
+-    * both textures and uploader storage, and its normal GPU barriers order
+-    * sampling after those producers. CPU fallbacks still drain below. */
+-   context->deferred_blitter_draw = true;
+    const struct pipe_scissor_state clip = {
+       .minx = (uint16_t)left, .miny = (uint16_t)bottom,
+       .maxx = (uint16_t)right, .maxy = (uint16_t)top,
+    };
+-   util_blitter_blit_generic(blitter, &surface, &info->dst.box, view, &info->src.box,
+-                             info->src.resource->width0, info->src.resource->height0,
+-                             info->mask, info->filter, &clip,
+-                             false, false, 0, NULL);
+-   context->deferred_blitter_draw = false;
+-   pipe_sampler_view_reference(&view, NULL);
+-   context->viewport_valid = viewport_valid;
+-   context->scissor_valid = scissor_valid;
+-   context->framebuffer_valid = framebuffer_valid;
+-   context->queries_enabled = queries_enabled;
+-   if (context->draw_calls == draws_before)
+-      context->last_draw_status = -30;
+-   if (context->last_draw_status != 0 || draws_before < 3)
+-      printf("[ps5-gallium] blit-gpu-color status=%d draws=%u size=%dx%d\n",
+-             context->last_draw_status, context->draw_calls - draws_before,
+-             info->dst.box.width, info->dst.box.height);
+-   return true;
++   return ps5_blit_gpu_draw(context, info, &clip);
+ }
+ 
+ static void
+@@ -8810,7 +8882,7 @@ ps5_blit(struct pipe_context *context, const struct pipe_blit_info *info)
+    };
+ #endif
+    /* u_blitter suspends query accounting; deferred slots retain that state. */
+-   if (ps5_blit_gpu_color(ps5, info)) {
++   if (ps5_blit_gpu_color(ps5, info) || ps5_resolve_gpu_depth(ps5, info)) {
+ #ifdef PS5_TRANSFER_PROFILE
+       cost.path = resolve ? PS5_XFER_RESOLVE_GPU : PS5_XFER_PATH_COUNT;
+ #endif
+diff --git a/src/platform/ps5_fast.h b/src/platform/ps5_fast.h
+index ffd60e4..76626d5 100644
+--- a/src/platform/ps5_fast.h
++++ b/src/platform/ps5_fast.h
+@@ -47,10 +47,13 @@ enum {
+     /* Every 8 and 16 bit vertex format is fetched by the GPU, not converted by
+      * the CPU. Read when the first context is made. */
+     PS5_FAST_VERTEX = 8192,
++    /* The GPU resolves 4x pictures of every filterable float and UNORM format,
++     * and 4x depth, instead of the CPU pixel by pixel. */
++    PS5_FAST_RESOLVE = 16384,
+ };
+ #ifndef PS5_FAST_DEFAULT
+ #define PS5_FAST_DEFAULT (63u | PS5_FAST_GROUP | PS5_FAST_BC | PS5_FAST_LOCK | \
+-                          PS5_FAST_STORAGE | PS5_FAST_VERTEX)
++                          PS5_FAST_STORAGE | PS5_FAST_VERTEX | PS5_FAST_RESOLVE)
+ #endif
+ extern unsigned ps5_fast;       /* the bits above */
+ extern unsigned ps5_fast_clwb;  /* 1 if chosen and the CPU has it */
+-- 
+2.98.0
+

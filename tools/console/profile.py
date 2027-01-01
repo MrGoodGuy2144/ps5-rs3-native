@@ -15,7 +15,7 @@ def name(w, caller):
 own, total, rs, n = collections.Counter(), collections.Counter(), collections.Counter(), 0
 for l in open(path):
     w = l.split()
-    if len(w) < 2 or w[0] != kind: continue
+    if len(w) < 2 or w[0] != kind or not l.endswith('\n') or 'a' in w or 'r' in w: continue  # cut off
     n += 1
     f = [name(x, i > 0) for i, x in enumerate(w[1:])]
     own[f[0] if not f[0].startswith('system') or len(f) < 2 else f[0] + ' < ' + f[1]] += 1
