@@ -29,6 +29,15 @@ int core_debug(void) { return pc_debug; }
 void* core_stub(const char* name, void* f) { (void)name; pc_stubs++; return f; }
 /* A stand-in for the import table: only two names. */
 EGLBoolean ps5_eglSwapBuffers(EGLDisplay, EGLSurface);
-void* core_import(const char* name) { return strcmp(name, "eglSwapBuffers") ? NULL : (void*)ps5_eglSwapBuffers; }
+#define HOST(n)
+#define OWN(n) extern void own_##n(void) __asm__("ps5_" #n);
+#include "egl.def"
+#undef OWN
+void* core_import(const char* name) { /* the list the console uses */
+#define OWN(n) if (!strcmp(name, #n)) return (void*)own_##n;
+#include "egl.def"
+#undef OWN
+  return NULL;
+}
 /* A PC thread never counts as entered, so every callback comes by here. (tests/sdl/fake_console.c has its own.) */
 __attribute__((weak)) int guest_thread_enter_slow(int system_thread) { pc_entered += system_thread; return 0; }

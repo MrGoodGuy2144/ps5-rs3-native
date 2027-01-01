@@ -313,8 +313,9 @@ struct folder {
   int fd, at, end;
   int64_t index;
   struct linux_dirent64 entry;
-  char buf[16384] __attribute__((aligned(16)));
+  char* buf;
 };
+int ps5_closedir(struct folder* d);
 void* ps5_opendir(const char* path) {
   int fd = ps5_open64(path, LINUX_O_DIRECTORY | LINUX_O_CLOEXEC);
   if (fd < 0) return NULL;
@@ -325,17 +326,25 @@ void* ps5_opendir(const char* path) {
   d->fd = fd;
   d->at = d->end = 0;
   d->index = 0;
+  /* All of it at once: on the console, deleting while reading moves the rest of the folder. */
+  enum { STEP = 16384 };
+  d->buf = NULL;
+  for (int room = 0;;) {
+    if (room - d->end < STEP) {
+      char* more = ps5_realloc(d->buf, (size_t)(room += room + STEP));
+      if (!more) { ps5_closedir(d); g_errno = LINUX_ENOMEM; return NULL; }
+      d->buf = more;
+    }
+    int n = getdents(fd, d->buf + d->end, STEP);
+    if (n < 0) { int e = linux_errno(errno); ps5_closedir(d); g_errno = e; return NULL; }
+    if (!n) break;
+    d->end += n;
+  }
   return d;
 }
 struct linux_dirent64* ps5_readdir64(struct folder* d) {
   for (;;) {
-    if (d->at >= d->end) {
-      int n = getdents(d->fd, d->buf, sizeof d->buf);
-      if (n < 0) { guest_fail(); return NULL; }
-      if (!n) return NULL;
-      d->at = 0;
-      d->end = n;
-    }
+    if (d->at >= d->end) return NULL;
     const struct dirent* h = (const struct dirent*)(d->buf + d->at);
     if (h->d_reclen < offsetof(struct dirent, d_name) || h->d_reclen > d->end - d->at) { g_errno = LINUX_EIO; d->at = d->end; return NULL; }
     d->at += h->d_reclen;
@@ -355,6 +364,7 @@ struct linux_dirent64* ps5_readdir(struct folder* d) { return ps5_readdir64(d); 
 int ps5_closedir(struct folder* d) {
   if (!d) { g_errno = LINUX_EINVAL; return -1; }
   int r = ps5_close(d->fd);
+  ps5_free(d->buf);
   ps5_free(d);
   return r;
 }

@@ -340,6 +340,9 @@ int main(int argc, char** argv) {
   CHECK(!ps5_eglGetProcAddress("glNoSuchFunctionRS3N") && !ps5_eglGetProcAddress("eglNoSuchFunctionRS3N") && !ps5_eglGetProcAddress("malloc") && !ps5_eglGetProcAddress(NULL));
   CHECK(ps5_eglGetProcAddress("glDrawElements") == eglGetProcAddress("glDrawElements"));
   CHECK(ps5_eglGetProcAddress("eglSwapBuffers") == (function)ps5_eglSwapBuffers);
+  static const char* const all[] = {"eglGetCurrentDisplay", "eglGetCurrentContext", "eglGetCurrentSurface", "eglQueryAPI", "eglGetConfigAttrib", "eglQueryContext",
+    "eglWaitClient", "eglWaitGL", "eglWaitNative", "eglReleaseThread", "eglSurfaceAttrib", "eglBindTexImage", "eglReleaseTexImage", "eglCopyBuffers", "eglCreatePixmapSurface", "eglCreatePbufferFromClientBuffer"};
+  for (size_t i = 0; i < sizeof all / sizeof *all; ++i) if (!ps5_eglGetProcAddress(all[i])) { printf("no %s\n", all[i]); CHECK(!"EGL 1.4 is complete"); }
   CHECK(!pc_stubs);
   pc_debug = 1;
   for (int i = 0; i < 21; ++i) CHECK(ps5_eglGetProcAddress("glDrawArrays") && ps5_eglGetProcAddress("glClear"));

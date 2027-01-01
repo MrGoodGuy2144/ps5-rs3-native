@@ -325,6 +325,50 @@ void egl_thread_ends(void) {
   now_current(EGL_NO_CONTEXT, NULL, NULL);
 }
 
+/* ---- the rest of EGL 1.4 ---- The client does not import these, it asks eglGetProcAddress for every function there
+ * is and calls some without looking at the answer. Later and extension functions are NULL: nothing advertises them. */
+EGLContext ps5_eglGetCurrentContext(void) { good(); return T.context; }
+EGLDisplay ps5_eglGetCurrentDisplay(void) { good(); return T.context == EGL_NO_CONTEXT ? EGL_NO_DISPLAY : g_display; }
+EGLSurface ps5_eglGetCurrentSurface(EGLint which) {
+  if (which != EGL_DRAW && which != EGL_READ) { fail(EGL_BAD_PARAMETER); return EGL_NO_SURFACE; }
+  good();
+  return (EGLSurface)(which == EGL_DRAW ? T.draw : T.read);
+}
+EGLenum ps5_eglQueryAPI(void) { good(); return T.api ? T.api : EGL_OPENGL_ES_API; }
+EGLBoolean ps5_eglGetConfigAttrib(EGLDisplay d, EGLConfig c, EGLint attribute, EGLint* value) {
+  if (!display_ok(d)) return EGL_FALSE;
+  if (!value) return fail(EGL_BAD_PARAMETER);
+  return from_driver(eglGetConfigAttrib(d, c, attribute, value));
+}
+EGLBoolean ps5_eglQueryContext(EGLDisplay d, EGLContext x, EGLint attribute, EGLint* value) {
+  if (!display_ok(d)) return EGL_FALSE;
+  if (!value) return fail(EGL_BAD_PARAMETER);
+  return from_driver(eglQueryContext(d, x, attribute, value));
+}
+EGLBoolean ps5_eglWaitClient(void) { if (T.context != EGL_NO_CONTEXT) glFinish(); return good(); }
+EGLBoolean ps5_eglWaitGL(void) { return ps5_eglWaitClient(); }
+EGLBoolean ps5_eglWaitNative(EGLint engine) { return engine == EGL_CORE_NATIVE_ENGINE ? good() : fail(EGL_BAD_PARAMETER); }
+EGLBoolean ps5_eglReleaseThread(void) { egl_thread_ends(); T.api = 0; return good(); }
+EGLBoolean ps5_eglSurfaceAttrib(EGLDisplay d, EGLSurface handle, EGLint attribute, EGLint value) {
+  (void)value;
+  if (!display_ok(d) || !surface_ok(handle)) return EGL_FALSE;
+  return attribute == EGL_SWAP_BEHAVIOR || attribute == EGL_MIPMAP_LEVEL || attribute == EGL_MULTISAMPLE_RESOLVE ? good() : fail(EGL_BAD_ATTRIBUTE);
+}
+/* Pictures of other kinds do not exist here. */
+EGLBoolean ps5_eglBindTexImage(EGLDisplay d, EGLSurface s, EGLint buffer) { (void)buffer; return display_ok(d) && surface_ok(s) ? fail(EGL_BAD_MATCH) : EGL_FALSE; }
+EGLBoolean ps5_eglReleaseTexImage(EGLDisplay d, EGLSurface s, EGLint buffer) { return ps5_eglBindTexImage(d, s, buffer); }
+EGLBoolean ps5_eglCopyBuffers(EGLDisplay d, EGLSurface s, uint64_t pixmap) { (void)pixmap; return display_ok(d) && surface_ok(s) ? fail(EGL_BAD_NATIVE_PIXMAP) : EGL_FALSE; }
+EGLSurface ps5_eglCreatePixmapSurface(EGLDisplay d, EGLConfig c, uint64_t pixmap, const EGLint* attributes) {
+  (void)c; (void)pixmap; (void)attributes;
+  if (display_ok(d)) fail(EGL_BAD_NATIVE_PIXMAP);
+  return EGL_NO_SURFACE;
+}
+EGLSurface ps5_eglCreatePbufferFromClientBuffer(EGLDisplay d, EGLenum type, void* buffer, EGLConfig c, const EGLint* attributes) {
+  (void)type; (void)buffer; (void)c; (void)attributes;
+  if (display_ok(d)) fail(EGL_BAD_PARAMETER);
+  return EGL_NO_SURFACE;
+}
+
 /* ---- showing pictures ---- */
 EGLBoolean ps5_eglSwapInterval(EGLDisplay d, EGLint interval) {
   if (!display_ok(d)) return EGL_FALSE;

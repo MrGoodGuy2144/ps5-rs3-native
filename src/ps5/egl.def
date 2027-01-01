@@ -58,3 +58,20 @@ HOST(glTexParameterf)                   // rs2client
 HOST(glTexParameteri)                   // rs2client
 HOST(glTexSubImage2D)                   // rs2client
 HOST(glViewport)                        // rs2client
+// Only through eglGetProcAddress:
+OWN(eglBindTexImage)
+OWN(eglCopyBuffers)
+OWN(eglCreatePbufferFromClientBuffer)
+OWN(eglCreatePixmapSurface)
+OWN(eglGetConfigAttrib)
+OWN(eglGetCurrentContext)
+OWN(eglGetCurrentDisplay)
+OWN(eglGetCurrentSurface)
+OWN(eglQueryAPI)
+OWN(eglQueryContext)
+OWN(eglReleaseTexImage)
+OWN(eglReleaseThread)
+OWN(eglSurfaceAttrib)
+OWN(eglWaitClient)
+OWN(eglWaitGL)
+OWN(eglWaitNative)

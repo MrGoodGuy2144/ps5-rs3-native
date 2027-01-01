@@ -61,7 +61,8 @@ int main(void) {
     say("vacuum", !run(a, "DELETE FROM t WHERE id%2; VACUUM; PRAGMA integrity_check") && !strcmp(out, "ok"), a);
   }
   say("close", !sqlite3_close(a), a);
-  say("open again", !sqlite3_open(path, &a) && !run(a, "SELECT count(*) FROM t") && !strcmp(out, "2500"), a);
+  opened = !sqlite3_open(path, &a) && !run(a, "PRAGMA locking_mode=EXCLUSIVE");
+  say("open again", opened && !run(a, "SELECT count(*) FROM t") && !strcmp(out, "2500"), a);
   sqlite3_close(a);
   unlink(path); snprintf(other, sizeof other, "%s-journal", path);
 #ifdef FILES_HOOK

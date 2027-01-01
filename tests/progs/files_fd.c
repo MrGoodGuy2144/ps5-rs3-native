@@ -52,7 +52,11 @@ int main(void) {
   T("F_GETFL", (fcntl(a, F_GETFL) & (O_ACCMODE | O_APPEND | O_NONBLOCK)) == O_RDWR);
   T("F_SETFL O_APPEND", !fcntl(a, F_SETFL, O_APPEND) && lseek64(a, 0, SEEK_SET) == 0 && write(a, "end", 3) == 3 && !fstat64(a, &st) && st.st_size == 100003);
   T("FD_CLOEXEC", !fcntl(a, F_SETFD, FD_CLOEXEC) && fcntl(a, F_GETFD) == FD_CLOEXEC);
+#ifndef CONSOLE /* apps may not duplicate descriptors there; the client does not */
   int d = fcntl(a, F_DUPFD_CLOEXEC, 30); T("F_DUPFD_CLOEXEC", d >= 30 && lseek64(a, 7, SEEK_SET) == 7 && lseek64(d, 0, SEEK_CUR) == 7); close(d);
+#else
+  int d = 999;
+#endif
   FAILS("closed descriptor", read(d, buf, 1), EBADF);
   FAILS("ioctl of a terminal", ioctl(a, 0x5401 /* TCGETS */, buf), ENOTTY);
 
