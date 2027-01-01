@@ -36,6 +36,7 @@ void* core_import(const char* name);
 void* core_stub(const char* name, void* target);
 
 const char* core_getenv(const char* name); /* the program's environment */
+extern unsigned core_frames;               /* pictures shown */
 int core_debug(void);                      /* extra logging asked for in env.txt: RS3N_DEBUG=1 */
 
 /* Crash signals (console numbers: SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGSYS) belong to the core's crash report.

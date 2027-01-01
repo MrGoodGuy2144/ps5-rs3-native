@@ -38,6 +38,7 @@ int guest_thread_enter_slow(int system_thread) {
   }
   uint64_t to = (uint64_t)t;
   if (sysarch(AMD64_SET_FSBASE, &to)) core_die("cannot move the %%fs base (error %d)", errno);
+  core_watch_add(t);
   return 0;
 }
 
@@ -45,6 +46,7 @@ void guest_thread_leave(void) {
   if (!guest_thread_entered()) return;
   struct guest_thread* t = guest_self();
   core_run_thread_exit(t);
+  core_watch_remove(t);
   threads_thread_ends(); /* pthread keys */
   files_thread_end();
   egl_thread_ends();

@@ -211,7 +211,7 @@ int egl_show(EGLDisplay d, const struct egl_surface* s, int* switched) {
     if (g.interval != s->interval && eglSwapInterval(d, s->interval)) g.interval = s->interval;
     ok = eglSwapBuffers(d, g.screen);
   }
-  if (ok) { ps5_sdl_frame(); count_frame(d, drawn, core_debug() ? now_ms() : 0); }
+  if (ok) { __atomic_add_fetch(&core_frames, 1, __ATOMIC_RELAXED); ps5_sdl_frame(); count_frame(d, drawn, core_debug() ? now_ms() : 0); }
 out:
   pthread_mutex_unlock(&g_lock);
   return ok;

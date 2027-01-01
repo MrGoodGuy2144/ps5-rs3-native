@@ -20,7 +20,7 @@ int core_owns_signal(int n) {
 }
 
 /* Reads one word; 0 if nothing is mapped there (the kernel checks it for us). */
-static int read_word(uint64_t at, uint64_t* out) {
+int core_read_word(uint64_t at, uint64_t* out) {
   static int ends[2] = {-1, -1};
   if (ends[0] < 0 && pipe(ends)) { ends[0] = -1; return 0; }
   return write(ends[1], (const void*)at, 8) == 8 && read(ends[0], out, 8) == 8;
@@ -66,7 +66,7 @@ static void on_crash(int sig, siginfo_t* si, void* ucv) {
   core_log("our code: slot_hook is at %p", (void*)slot_hook_address());
   int shown = 0;
   for (uint64_t at = r.rsp & ~7ull, end = at + 8192, v; at < end && shown < 24; at += 8) {
-    if (!read_word(at, &v)) break;
+    if (!core_read_word(at, &v)) break;
     if (!image_from_addr((void*)v)) continue;
     im = where(v, &off);
     core_log("  stack+%#lx: %s+%#lx", (unsigned long)(at - r.rsp), im, off);

@@ -6,6 +6,11 @@
 
 void core_log_open(int go_on); /* go_on: add to the log of the last run */
 extern int g_note_calls;
+/* core_watch.c: reports of a program that hangs */
+void core_watch_add(struct guest_thread* t);
+void core_watch_remove(struct guest_thread* t);
+void core_watch_start(void);
+int core_read_word(uint64_t at, uint64_t* out); /* 0 if nothing is mapped there */
 void core_calls_open(const char* path); /* NULL: stop noting */
 void core_calls_note(const char* name, const char* image, unsigned long off);
 void core_flush(void);

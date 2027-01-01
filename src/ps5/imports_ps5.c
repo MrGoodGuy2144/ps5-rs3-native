@@ -48,6 +48,7 @@ static void* remember(const char* name, void* addr) {
 /* Called millions of times per second: bound without a stub, so they cost nothing
  * extra and do not push the interesting calls out of the ring. */
 static int is_hot(const char* name) {
+  if (core_debug() && !strncmp(name, "pthread_mutex", 13)) return 0; /* for the reports of hanging threads */
   static const char* const hot[] = {"memcpy", "memmove", "memset", "memcmp", "memchr", "strlen", "strcmp", "strncmp", "strchr", "malloc", "calloc",
     "realloc", "free", "pthread_mutex_lock", "pthread_mutex_unlock", "pthread_mutex_trylock", "pthread_getspecific", "pthread_self", "__errno_location",
     "__tls_get_addr", "clock_gettime", "sin", "cos", "sinf", "cosf", "sincosf", "sincos", "tanf", "tan", "asinf", "acosf", "atan2f", "atan2", "atanf", "powf",

@@ -169,6 +169,7 @@ int main(void) {
     core_log_sync("now the client");
   }
 
+  if (g_debug) core_watch_start();
   char* argv[MAX_LINES + 2] = {GUEST_DIR "/client/rs2client"};
   lines = read_lines(GUEST_DIR "/args.txt", 1, &nargs);
   if (nargs > MAX_LINES) nargs = MAX_LINES;

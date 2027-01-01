@@ -25,6 +25,7 @@ void core_log(const char* f, ...) { if (getenv("SHOW")) { va_list a; va_start(a,
 void core_log_sync(const char* f, ...) { if (getenv("SHOW")) { va_list a; va_start(a, f); vfprintf(stderr, f, a); fputc('\n', stderr); va_end(a); } }
 _Noreturn void core_die(const char* f, ...) { va_list a; va_start(a, f); vprintf(f, a); puts(""); va_end(a); exit(1); }
 const char* core_getenv(const char* name) { return strcmp(name, "RS3N_DIRECT") ? NULL : pc_direct; }
+unsigned core_frames;
 int core_debug(void) { return pc_debug; }
 void* core_stub(const char* name, void* f) { (void)name; pc_stubs++; return f; }
 /* A stand-in for the import table: only two names. */

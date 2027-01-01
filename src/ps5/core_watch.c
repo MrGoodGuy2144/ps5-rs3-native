@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/* With RS3N_DEBUG=1: when no picture was shown for a while, writes down what every
+ * thread of the program is doing. Each one is interrupted by a signal and notes its own
+ * place and the likely callers, one after the other. */
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include "core_internal.h"
+#include "crash_regs.h"
+#include "loader.h"
+#include "trace.h"
+
+enum { MOST = 256, DEPTH = 28, WORDS = 1200 };
+static struct guest_thread* g_watched[MOST];
+static pthread_mutex_t g_list = PTHREAD_MUTEX_INITIALIZER;
+static struct { uint64_t rip, rsp, at[DEPTH]; int n; uint32_t ready; } g_note;
+unsigned core_frames; /* counted by egl_show.c */
+extern const char __rs3n_text_start[] __attribute__((weak)), __eh_frame_hdr_start[] __attribute__((weak));
+
+void core_watch_add(struct guest_thread* t) {
+  t->host_thread = (void*)pthread_self();
+  pthread_mutex_lock(&g_list);
+  for (int i = 0; i < MOST; ++i) if (!g_watched[i]) { g_watched[i] = t; break; }
+  pthread_mutex_unlock(&g_list);
+}
+/* Waits while the thread is being asked, so that it still exists then. */
+void core_watch_remove(struct guest_thread* t) {
+  pthread_mutex_lock(&g_list);
+  for (int i = 0; i < MOST; ++i) if (g_watched[i] == t) g_watched[i] = NULL;
+  pthread_mutex_unlock(&g_list);
+}
+
+static int is_own(uint64_t a) { return a >= (uint64_t)__rs3n_text_start && a < (uint64_t)__eh_frame_hdr_start; }
+static void on_ask(int sig, siginfo_t* si, void* context) {
+  (void)sig; (void)si;
+  int saved = errno;
+  slx_crash_regs r;
+  slx_decode_ps5_ucontext(context, &r);
+  g_note.rip = r.rip;
+  g_note.rsp = r.rsp;
+  g_note.n = 0;
+  for (uint64_t at = r.rsp & ~7ull, v; at < (r.rsp & ~7ull) + 8 * WORDS && g_note.n < DEPTH; at += 8) {
+    if (!core_read_word(at, &v)) break;
+    if (is_own(v) || image_from_addr((void*)v)) g_note.at[g_note.n++] = v;
+  }
+  __atomic_store_n(&g_note.ready, 1, __ATOMIC_RELEASE);
+  errno = saved;
+}
+
+static int put_place(char* b, size_t room, uint64_t a) {
+  const image* im = image_from_addr((void*)a);
+  return im ? snprintf(b, room, " %.12s+%#lx", im == &g_images[0] ? "rs" : im->name, (unsigned long)(a - (uint64_t)im->base))
+            : is_own(a) ? snprintf(b, room, " app+%#lx", (unsigned long)(a - (uint64_t)__rs3n_text_start)) : snprintf(b, room, " %#lx", (unsigned long)a);
+}
+static void report(void) {
+  core_log_sync("==== no picture for a while; what the threads are doing:");
+  for (int i = 0; i < MOST; ++i) {
+    char b[1000];
+    pthread_mutex_lock(&g_list);
+    struct guest_thread* t = g_watched[i];
+    if (!t || t->host_thread == (void*)pthread_self()) { pthread_mutex_unlock(&g_list); continue; }
+    uint32_t calls = t->ring_at, last = calls ? t->ring[(calls - 1) & (CALL_RING - 1)].import : ~0u;
+    int n = snprintf(b, sizeof b, "thread %d, %u calls, last %s:", t->number, calls, last < g_nslots ? g_slots[last].name : "none");
+    g_note.ready = 0;
+    int e = pthread_kill((pthread_t)t->host_thread, SIGINFO);
+    for (int k = 0; !e && k < 200 && !__atomic_load_n(&g_note.ready, __ATOMIC_ACQUIRE); ++k) usleep(1000);
+    int ready = __atomic_load_n(&g_note.ready, __ATOMIC_ACQUIRE);
+    if (!ready) snprintf(b + n, sizeof b - (size_t)n, " no answer (error %d)", e);
+    else {
+      n += put_place(b + n, sizeof b - (size_t)n, g_note.rip);
+      n += snprintf(b + n, sizeof b - (size_t)n, " |");
+      for (int k = 0; k < g_note.n && n < (int)sizeof b - 60; ++k) n += put_place(b + n, sizeof b - (size_t)n, g_note.at[k]);
+    }
+    pthread_mutex_unlock(&g_list);
+    core_log("%s", b);
+    if (!ready) usleep(50000); /* a late answer must not land in the next note */
+  }
+  core_log_sync("==== end");
+}
+
+static void* watch(void* unused) {
+  unsigned before = 0, seconds = 0, reports = 0;
+  (void)unused;
+  for (;;) {
+    sleep(10);
+    seconds += 10;
+    unsigned now = __atomic_load_n(&core_frames, __ATOMIC_RELAXED);
+    if (now - before < 10) {
+      core_log("status after %u s: %u pictures in all, %u in the last 10 s", seconds, now, now - before);
+      if (reports < 4) { ++reports; report(); }
+    }
+    before = now;
+  }
+  return NULL;
+}
+void core_watch_start(void) {
+  pthread_t t;
+  struct sigaction a;
+  memset(&a, 0, sizeof a);
+  a.sa_sigaction = on_ask;
+  a.sa_flags = SA_SIGINFO | SA_RESTART | SA_ONSTACK;
+  if (sigaction(SIGINFO, &a, NULL)) core_log("no stall reports (error %d)", errno);
+  else if (!pthread_create(&t, NULL, watch, NULL)) pthread_detach(t);
+}
