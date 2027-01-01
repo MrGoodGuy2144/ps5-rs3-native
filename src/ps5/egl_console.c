@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* The console's side of the EGL layer, and what the OpenGL driver (ps5-opengl) gets instead of the C library:
  * driver/build.sh renames these calls in the driver to gldrv_*. */
+#include <signal.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -112,11 +113,16 @@ void egl_host_try(void) {
   static int usual, step;
   const char* wish = core_getenv("RS3N_TRY");
   pthread_t t = (pthread_t)core_gl_thread;
-  if (!wish || *wish != '1' || !t) return;
+  if (!t) return;
   if (!all) {
     int a = scePthreadGetaffinity(t, &all), b = scePthreadGetprio(t, &usual);
     core_log("try: the second thread may use processors %#lx, priority %d (results %#x %#x)", (unsigned long)all, usual, (unsigned)a, (unsigned)b);
     if (a || b || !all) { all = 0; return; }
+  }
+  if (!wish || *wish != '1') { /* the second half was 3 % faster */
+    static pthread_t placed;
+    if (placed != t && (all & 0xff00)) { placed = t; core_log("the driver's second thread: second half of the processor, result %#x", (unsigned)scePthreadSetaffinity(t, all & 0xff00)); }
+    return;
   }
   step = (step + 1) % 4;
   uint64_t mask = step == 1 ? all & 0xff : step == 2 ? all & 0xff00 : all;
@@ -220,8 +226,21 @@ void gldrv_openlog(const char* name, int options, int facility) { (void)name; (v
 void gldrv_syslog(int priority, const char* format, ...) { (void)priority; (void)format; }
 
 /* Without a wish for the stack size a thread gets 64 KB here: too little for the shader compiler. */
+struct new_thread { void* (*run)(void*); void* argument; };
+static void* run_thread(void* p) {
+  struct new_thread n = *(struct new_thread*)p;
+  sigset_t ours; /* the driver blocks all signals in its threads; the profile needs these */
+  ps5_free(p);
+  sigemptyset(&ours);
+  sigaddset(&ours, SIGPROF);
+  sigaddset(&ours, SIGINFO);
+  pthread_sigmask(SIG_UNBLOCK, &ours, NULL);
+  return n.run(n.argument);
+}
 int gldrv_pthread_create(pthread_t* thread, const pthread_attr_t* wish, void* (*run)(void*), void* argument) {
   pthread_attr_t own;
+  struct new_thread* n = core_getenv("RS3N_PROFILE") ? ps5_malloc(sizeof *n) : NULL;
+  if (n) { *n = (struct new_thread){run, argument}; run = run_thread; argument = n; }
   if (wish || pthread_attr_init(&own)) return pthread_create(thread, wish, run, argument);
   pthread_attr_setstacksize(&own, (size_t)2 << 20);
   int e = pthread_create(thread, &own, run, argument);

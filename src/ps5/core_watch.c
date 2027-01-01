@@ -106,6 +106,9 @@ static void on_sample(int sig, siginfo_t* si, void* context) {
     g_sample.at[n++] = v;
     if (next <= f) break;
   }
+  /* Inside the system: its callers on the stack, where old values may be among them. */
+  if (n && !is_own(g_sample.at[n - 1]) && !image_from_addr((void*)g_sample.at[n - 1]))
+    for (uint64_t at = r.rsp & ~7ull, end = at + 8 * 160; at < end && n < 10 && core_read_word(at, &v); at += 8) if (is_own(v)) g_sample.at[n++] = v;
   g_sample.n = n;
   __atomic_store_n(&g_sample.ready, 1, __ATOMIC_RELEASE);
   errno = saved;
@@ -137,11 +140,13 @@ static void* profile(void* unused) {
 #endif
   for (;;) {
     struct guest_thread *draw = __atomic_load_n(&core_draw_thread, __ATOMIC_ACQUIRE), *first = NULL;
-    usleep(3300);
+    for (int i = 0; i < 3; ++i) {
+      usleep(2500);
+      sample(NULL, __atomic_load_n(&core_gl_thread, __ATOMIC_ACQUIRE), 'g');
+    }
+    usleep(1200);
     sample(draw, NULL, 'd');
-    usleep(3300);
-    sample(NULL, __atomic_load_n(&core_gl_thread, __ATOMIC_ACQUIRE), 'g');
-    usleep(3300);
+    usleep(1200);
     for (int i = 0; i < MOST && !first; ++i) { struct guest_thread* t = g_watched[i]; if (t && t->number == 1) first = t; }
     if (first != draw) sample(first, NULL, 'm');
   }
