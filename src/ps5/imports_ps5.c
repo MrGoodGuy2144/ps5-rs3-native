@@ -68,6 +68,8 @@ void* import_bind(const image* im, uint32_t i) {
   if (!e && ELF64_ST_BIND(s->st_info) == STB_WEAK) return NULL;
   if (e && e->kind == K_OPTIONAL) return NULL;
   if (e && e->kind == K_DATA) return e->addr;
+  /* A variable must never point to a stub: the PS5 ends the app at once, without a signal, when code is read. */
+  if (ELF64_ST_TYPE(s->st_info) == STT_OBJECT) core_die("%s: the imported variable %s is in no fragment", im->name, name);
   if (!e) core_log("%s: import %s is in no fragment; stops when called", im->name, name);
   /* OpenGL directly as well, unless its calls are to be seen in crash reports */
   if (e && e->addr && (is_hot(name) || (name[0] == 'g' && name[1] == 'l' && !strcmp(e->area, "egl") && !core_debug()))) return remember(name, e->addr);

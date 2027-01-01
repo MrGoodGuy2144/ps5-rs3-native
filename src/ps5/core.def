@@ -11,6 +11,7 @@ HOST(crc32)                             // rs2client
 OWN(__cxa_atexit)                       // rs2client, libcrypto
 OWN(__cxa_finalize)                     // rs2client, libcrypto, libssl
 OWN(__cxa_thread_atexit_impl)           // rs2client
+DATA(__libc_single_threaded)            // only newer programs; 0 = there may be threads
 OWN(_dl_find_object)  
 OWN(dl_iterate_phdr)                    // rs2client
 OWN(dladdr)                             // rs2client, libcrypto

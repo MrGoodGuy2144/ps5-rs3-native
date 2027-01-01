@@ -21,6 +21,7 @@ PHDRS {
 
 SECTIONS {
     .text 0 : ALIGN(CONSTANT(MAXPAGESIZE)) {
+        PROVIDE_HIDDEN(__rs3n_text_start = .);
         QUAD(0xcccccccccccccccc)
         QUAD(0xcccccccccccccccc)
         *(.text .text.*)

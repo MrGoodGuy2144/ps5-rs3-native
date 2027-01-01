@@ -10,6 +10,9 @@
 
 static const int g_signals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGSYS};
 
+/* Reported as well, but the program may take them over. Without a handler the app would vanish without a word. */
+static const int g_more_signals[] = {SIGABRT, SIGTRAP, SIGSYS};
+
 int core_owns_signal(int n) {
   for (size_t i = 0; i < sizeof g_signals / sizeof *g_signals; ++i) if (g_signals[i] == n) return 1;
   return 0;
@@ -78,4 +81,5 @@ void core_crash_handlers(void) {
   a.sa_flags = SA_SIGINFO | SA_NODEFER | SA_ONSTACK;
   for (size_t i = 0; i < sizeof g_signals / sizeof *g_signals; ++i)
     if (sigaction(g_signals[i], &a, NULL)) core_log("no crash handler for signal %d (error %d)", g_signals[i], errno);
+  for (size_t i = 0; i < sizeof g_more_signals / sizeof *g_more_signals; ++i) sigaction(g_more_signals[i], &a, NULL);
 }

@@ -4,7 +4,10 @@
 #include "core.h"
 #define GUEST_DIR "/data/rs3-native"
 
-void core_log_open(void);
+void core_log_open(int go_on); /* go_on: add to the log of the last run */
+extern int g_note_calls;
+void core_calls_open(const char* path); /* NULL: stop noting */
+void core_calls_note(const char* name, const char* image, unsigned long off);
 void core_flush(void);
 
 /* How a program ended. The first report counts; the calling thread never returns. */
