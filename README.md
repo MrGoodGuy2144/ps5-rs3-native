@@ -1,27 +1,145 @@
-# RuneScape 3 native client loader for PS5
+<p align="center"><img src="sce_sys/icon0.png" width="160" alt="RS3 Native icon"></p>
 
-Runs Jagex's unmodified Linux client as a PS5 homebrew app, without Wine. Works on a PS5 with firmware 8.40; nothing else was tried.
-Unofficial; not affiliated with Jagex or Sony. No Jagex files are included. GPL-3.0-or-later.
+<h1 align="center">RuneScape 3 Native for PS5</h1>
 
-Based on ps5-native-app-boilerplate and ps5-opengl (BlackBearReloaded) and slx (ZackBeal).
+<p align="center">Runs Jagex's own Linux client of RuneScape 3 as a PS5 home-screen app.<br>
+No Wine, no emulation, no PC needed while you play.</p>
 
-The OpenGL driver is ps5-opengl 1.0.5 (BlackBearReloaded, GPL-3.0-or-later, based on Mesa) with patches, see
-`driver/README.md`. `src/ps5/egl_tls.c` comes from ps5-openwheels, based on syobon-action-ps5 by Andrei Kvapil.
+> **Unofficial.** Not affiliated with or supported by Jagex or Sony. You need a PS5 that can run homebrew and your own
+> Jagex account. I can't rule out that Jagex objects to this setup: use it at your own risk.
+> This repository contains no Jagex files and no sign-in data.
 
-## On the console
+## What works
 
-Everything lives in `/data/rs3-native`. Hold OPTIONS for 3 seconds for the app's own menu.
+| | |
+|---|---|
+| **Game** | Sign-in, lobby, playing, sound, graphics settings that stay |
+| **Picture** | 720p up to 4K window sizes in the menu, 60 or 120 Hz; 1440p at 120 Hz is what is tested most |
+| **Input** | DualSense, USB keyboard and mouse, on-screen keyboard |
+| **Sign-in** | On the console, in the PS5's browser; choice of character, sign-out |
+| **Updates** | New versions of the client are downloaded from Jagex by the app |
 
-- **Sign-in** (`src/ps5/signin.c`): Jagex's pages in the system's browser. Only the game session and the character are kept,
-  in `signin.txt`, readable only by the app. The password never reaches the app, and the account's tokens are not stored.
-  Only Jagex accounts work, not old RuneScape accounts.
-- **Updates** (`src/ps5/client.c`): the client is compared with the checksum Jagex names and downloaded from Jagex when it differs.
-- **Still to be copied by hand**: `client/lib/libcrypto.so.1.1` and `libssl.so.1.1`, from Jagex's own package.
-- **Build**: `PGO=use make app`, see `driver/README.md` for the graphics driver; tests: `tests/run.sh`.
+Tested on **one console with firmware 8.40**. Other firmware versions may work, but nobody has tried.
 
-## Loader (PC stage)
+**Speed**, measured at 1440p and 120 Hz:
 
-`src/loader` maps the client and its bundled OpenSSL into our own process and binds every import through
-`src/loader/imports.def`. `scripts/build.sh` builds `build/rs3-loader`, `tests/run.sh` runs the tests,
-`scripts/sandbox-run.sh NAME SECONDS normal|loader` runs the real client in an offline CPU-only sandbox
-(unpack your own `rs2client.AppImage` to `.local/app` first). Measured import use: `docs/imports.md`.
+| Place | Frames per second |
+|---|---|
+| Quiet | 110 to 120 |
+| More objects in view (about 1,200 to 1,550) | 70 to 87 |
+| Very busy, camera far out (about 2,600) | 45 to 50 |
+
+In busy places the client's own main thread is the limit. A shorter draw distance helps most.
+
+## Controls
+
+| Button | Does | With R2 held lightly |
+|---|---|---|
+| Right stick | Mouse pointer | |
+| Left stick | Camera | |
+| R1 | Left click | |
+| R2, pressed fully | Right click | |
+| R3 | Middle click | |
+| L1 / L2 | Zoom (mouse wheel) | |
+| Cross, Circle, Square, Triangle | Keys 1, 2, 3, 4 | Keys 9, 0, -, = |
+| D-pad up, right, down, left | Keys 5, 6, 7, 8 | |
+| Touchpad left / right | Enter / Space | |
+| OPTIONS / CREATE | Esc / M | |
+| L3 + R3 | On-screen keyboard | |
+| **OPTIONS, held for 3 seconds** | **The app's menu** | |
+
+The menu has the FPS counter, camera directions, window size, refresh rate, account and a list of the controls.
+To change buttons, edit `/data/rs3-native/pad-mapping.properties`; it is read when the app starts.
+
+## Installing
+
+There is no download: you have to [build the app](#building) yourself. A fresh installation has not been tested from start
+to end, so expect to have to work some things out.
+
+1. Copy `dist/PPSA84173` to `/data/homebrew/` on the console, so that your homebrew loader shows it on the home screen.
+2. Create `/data/rs3-native` and copy these files into it:
+
+   | File | From |
+   |---|---|
+   | `client/lib/libcrypto.so.1.1`, `client/lib/libssl.so.1.1` | The `lib` folder of Jagex's Linux client package |
+   | `root/etc/ssl/certs/ca-certificates.crt` | Any current Linux system |
+   | `env.txt` | Make it yourself, with the two lines below |
+
+   ```
+   PS5GL_FAST=129983
+   PS5_GLTHREAD=1
+   ```
+
+   These two lines switch on the faster paths of the graphics driver.
+3. Start the app and sign in. It then downloads the client itself (about 12 MB) and restarts.
+
+## Sign-in and your data
+
+- The sign-in pages are Jagex's own, shown in the system's browser. **The app never sees your password.**
+- Only the game session and the chosen character are saved, in `/data/rs3-native/signin.txt`. The tokens of your account are not.
+- FTP cannot read that file on the tested console, but other homebrew with full access can.
+- **Account → Sign out** in the menu deletes it. The PS5's browser may still remember your Jagex sign-in.
+- Logs never contain sign-in values.
+- Only Jagex accounts work, not the old RuneScape accounts.
+
+## When something goes wrong
+
+| Problem | What to do |
+|---|---|
+| "Are you human?" seems stuck | Confirm it and wait; it can take half a minute |
+| The app closes after the sign-in or an update | Start it once more |
+| A new version of the client does not start | Start the app again: it offers to go back to the version before |
+| A crash | Look at the end of `/data/rs3-native/log.txt`. `RS3N_DEBUG=1` in `env.txt` logs more |
+
+## How it works
+
+The PS5 has the same kind of processor as a PC, so the client's code can run directly. What is missing is Linux around it:
+
+1. **Loader** (`src/loader`, `src/ps5/core_*`): maps the client into the app's memory and connects each function it imports.
+2. **Linux functions** (`src/ps5/files_*`, `net_*`, `threads_*`): files, network and threads, translated to what the PS5 offers.
+3. **SDL2** (`src/ps5/sdl_*`): the part the client uses for window, input and sound, written for the PS5.
+4. **OpenGL** (`driver/`): a native driver, [ps5-opengl](https://github.com/BlackBearRevived/ps5-opengl), with patches
+   for speed and correct pictures. Nothing is translated to Vulkan.
+
+The client's file is never changed. Only its copy in memory is adapted, where it reaches for Linux's thread storage.
+
+More to read: [design and rules](docs/ps5-design.md), [graphics driver](driver/README.md),
+[the functions the client uses](docs/imports.md).
+
+## Building
+
+On Linux, with clang, gcc, ninja, Python 3 and the usual build tools.
+
+1. Get the driver's source and its release 1.0.5, as described in [driver/README.md](driver/README.md).
+2. Run `make app`. The result is `dist/PPSA84173`.
+
+`PGO=use make app` builds the driver around measurements of the running game, which makes it about 12 % faster per object.
+That needs the preparation in [driver/README.md](driver/README.md#building-around-what-the-game-really-uses-pgo).
+
+| Command | Does |
+|---|---|
+| `make app` | Builds the app for the PS5 |
+| `make test` | Runs all tests on the PC |
+| `make pc` | Builds the loader for the PC, to try things without a console |
+
+Some tests need an unpacked copy of the client in `.local/app`.
+
+## Not done yet
+
+- Downloading the two OpenSSL libraries automatically
+- Old RuneScape accounts
+- Tests on other consoles and firmware versions
+
+## Credits
+
+- [slx-ps5](https://github.com/ZackBeal/slx-ps5) by ZackBeal: the idea of loading Linux programs on the PS5 this way
+- [ps5-opengl](https://github.com/BlackBearRevived/ps5-opengl) and ps5-native-app-boilerplate by BlackBearReloaded: graphics driver, app template and build tools
+- [Mesa](https://mesa3d.org), on which the driver is based
+- syobon-action-ps5 by Andrei Kvapil: origin of `src/ps5/egl_tls.c`
+- [mimalloc](https://github.com/microsoft/mimalloc), [musl](https://musl.libc.org), [SQLite](https://sqlite.org),
+  [SDL](https://libsdl.org) (headers), zlib and the Noto Sans font
+
+## License
+
+[GPL-3.0-or-later](LICENSE). The parts in `third_party/` keep their own licenses.
+RuneScape is a trademark of Jagex Ltd.
