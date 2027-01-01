@@ -1,0 +1,93 @@
+From 5288de56ff1a58f2a7c00d670a24d833476b5b45 Mon Sep 17 00:00:00 2001
+From: MrGoodGuy2144 <58582841+MrGoodGuy2144@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 01:59:02 -0500
+Subject: [PATCH] Draw to an image only some time after the display left it
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/platform/ps5_agc_native_runtime.c  | 21 +++++++++++++++++++++
+ src/platform/ps5_agc_runtime_backend.c |  6 ++++++
+ src/platform/ps5_fast.h                |  4 ++++
+ 3 files changed, 31 insertions(+)
+
+diff --git a/src/platform/ps5_agc_native_runtime.c b/src/platform/ps5_agc_native_runtime.c
+index 49c9b80..a4b1d62 100644
+--- a/src/platform/ps5_agc_native_runtime.c
++++ b/src/platform/ps5_agc_native_runtime.c
+@@ -2347,6 +2347,24 @@ int ps5_agc_gate2_batch_present(unsigned buffer_index)
+     return 0;
+ }
+ 
++/* See ps5_flip_gap. status[1] is the process time of the flip. */
++static int runtime_flip_gap(const uint64_t status[16], unsigned waits)
++{
++    extern uint64_t sceKernelGetProcessTime(void);
++    const unsigned gap = PS5_SCANOUT_HFR_REQUESTED && ps5_flip_gap > 2000 ? 2000 : ps5_flip_gap;
++    const uint64_t now = sceKernelGetProcessTime();
++    const uint64_t age = now - status[1];
++    const int known = status[1] && status[1] <= now && age < UINT64_C(10000000);
++    const unsigned left = !known ? gap : age < gap ? (unsigned)(gap - age) : 0;
++    static unsigned shown;
++    if (shown < 12) {
++        ++shown;
++        printf("[ps5-agc] flip seen %" PRId64 " us after it, polls=%u, gap=%u, waits %u us more\n",
++               known ? (int64_t)age : INT64_C(-1), waits, gap, left);
++    }
++    return left ? sceKernelUsleep(left) : 0;
++}
++
+ static int runtime_gpu_present_finish(unsigned buffer_index)
+ {
+     if (runtime_gpu_present_buffer != (int)buffer_index)
+@@ -2360,6 +2378,9 @@ static int runtime_gpu_present_finish(unsigned buffer_index)
+         if (pending < 0)
+             return pending;
+         if (!pending && status[3] == runtime_gpu_present_marker) {
++            result = runtime_flip_gap(status, waits);
++            if (result != 0)
++                return result;
+             runtime_gpu_present_buffer = -1;
+             runtime_gpu_present_deferred = 0;
+             if (!runtime_gpu_present_is_cpu)
+diff --git a/src/platform/ps5_agc_runtime_backend.c b/src/platform/ps5_agc_runtime_backend.c
+index 422d575..176e801 100644
+--- a/src/platform/ps5_agc_runtime_backend.c
++++ b/src/platform/ps5_agc_runtime_backend.c
+@@ -185,6 +185,7 @@ ps5_opengl_times(struct ps5_opengl_times *out, int on)
+ #define PS5_PATCHES "unknown"
+ #endif
+ unsigned ps5_trace;
++unsigned ps5_flip_gap = 4000;
+ struct ps5_draw_note ps5_next_note;
+ 
+ const char *
+@@ -202,6 +203,11 @@ ps5_opengl_read_settings(void)
+    text = getenv("PS5GL_FAST");
+    if (text)
+       ps5_fast = (unsigned)strtoul(text, NULL, 0) & ~(unsigned)PS5_FAST_CLWB;
++   text = getenv("PS5GL_FLIP_GAP");
++   if (text) {
++      const unsigned long gap = strtoul(text, NULL, 0);
++      ps5_flip_gap = gap < 16000 ? (unsigned)gap : 16000u;
++   }
+ }
+ 
+ static PS5_STATE_LOCAL uint32_t ps5_agc_post_draw_barrier_words;
+diff --git a/src/platform/ps5_fast.h b/src/platform/ps5_fast.h
+index 76626d5..ee3d727 100644
+--- a/src/platform/ps5_fast.h
++++ b/src/platform/ps5_fast.h
+@@ -73,6 +73,10 @@ struct ps5_draw_note {
+     unsigned textures, number;
+ };
+ extern unsigned ps5_trace;
++/* The display still reads the last lines of the old image when it reports the
++ * flip as done. Microseconds after the flip before that image is drawn to;
++ * PS5GL_FLIP_GAP changes it. */
++extern unsigned ps5_flip_gap;
+ extern void ps5_opengl_read_settings(void);
+ extern struct ps5_draw_note ps5_next_note;
+ 
+-- 
+2.98.0
+
