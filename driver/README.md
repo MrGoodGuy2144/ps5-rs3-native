@@ -27,6 +27,8 @@ four objects that are rebuilt with `patches/` and `psbc/`:
 - `0021` (`PS5GL_FAST` bit 32768): the program's thread notes the vertex arrays and uniform buffers it binds, so that the GL thread
   fetches those of the next draws into the caches; shader packages are compared with their copies once, not at every draw; the
   youngest descriptor storage is used first; finished draws are fetched earlier before their release.
+- `0022` (`PS5GL_FAST` bit 65536): the GPU also clears 4x depth buffers and framebuffers with several color targets; the log names
+  every kind of clear that the CPU still does.
 - `9001`: off-screen surfaces up to 3840x2160 in every screen mode, because the client's window is one (src/ps5/egl.c).
 
 `make driver` (build.sh) makes `.local/gl-sdk`, and `make app` does it when needed. It needs two things, by default links:

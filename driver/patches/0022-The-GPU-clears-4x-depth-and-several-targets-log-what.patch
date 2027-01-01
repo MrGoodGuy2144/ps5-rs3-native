@@ -1,0 +1,223 @@
+From 26bc092505e2feffb588936fbb425e6ac9502669 Mon Sep 17 00:00:00 2001
+From: MrGoodGuy2144 <58582841+MrGoodGuy2144@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 04:10:41 -0500
+Subject: [PATCH] The GPU clears 4x depth and several targets; log what the CPU
+ still clears
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gallium/ps5/ps5_screen.c | 98 ++++++++++++++++++++++++++++--------
+ src/platform/ps5_fast.h      |  4 +-
+ 2 files changed, 79 insertions(+), 23 deletions(-)
+
+diff --git a/src/gallium/ps5/ps5_screen.c b/src/gallium/ps5/ps5_screen.c
+index ad91a1e..80245c3 100644
+--- a/src/gallium/ps5/ps5_screen.c
++++ b/src/gallium/ps5/ps5_screen.c
+@@ -14533,8 +14533,8 @@ ps5_clear_msaa4_color(struct ps5_context *context, unsigned buffers,
+ }
+ 
+ static bool
+-ps5_clear_gpu_color(struct ps5_context *context, unsigned buffers,
+-                    uint32_t color_clear_mask,
++ps5_clear_gpu_target(struct ps5_context *context, unsigned index, bool only_check,
++                     uint32_t color_clear_mask, bool defer,
+                     const struct pipe_scissor_state *scissor_state,
+                     const union pipe_color_union *color)
+ {
+@@ -14542,9 +14542,8 @@ ps5_clear_gpu_color(struct ps5_context *context, unsigned buffers,
+     * Masks and incompatible layouts keep their checked CPU path. */
+    if (!PS5_ENABLE_MRT_CANDIDATE || !PS5_ENABLE_UBO_CANDIDATE || !context ||
+        !context->framebuffer_valid || !color ||
+-       (buffers & PIPE_CLEAR_COLOR) != PIPE_CLEAR_COLOR0 ||
+-       (color_clear_mask & PIPE_MASK_RGBA) != PIPE_MASK_RGBA ||
+-       context->framebuffer.nr_cbufs != 1 || context->render_condition_query ||
++       (color_clear_mask >> (4u * index) & PIPE_MASK_RGBA) != PIPE_MASK_RGBA ||
++       index >= context->framebuffer.nr_cbufs || context->render_condition_query ||
+        context->stream_output_target_count)
+       return false;
+ 
+@@ -14558,7 +14557,7 @@ ps5_clear_gpu_color(struct ps5_context *context, unsigned buffers,
+        PS5_GPU_CLEAR_MIN_PIXELS)
+       return false;
+ 
+-   const struct pipe_surface *surface = &context->framebuffer.cbufs[0];
++   const struct pipe_surface *surface = &context->framebuffer.cbufs[index];
+    const struct ps5_resource *target = (const struct ps5_resource *)surface->texture;
+    /* RGBA8 linear/sRGB views share the same native tiled byte layout. The
+     * surface format still controls clear quantization and GPU color encoding. */
+@@ -14596,6 +14595,9 @@ ps5_clear_gpu_color(struct ps5_context *context, unsigned buffers,
+          return false;
+    }
+ 
++   if (only_check)
++      return true;
++
+    /* Slot zero may be an inline uniform copy, not a resource. Preserve its
+     * bytes before u_blitter temporarily replaces it with the clear color. */
+    const struct ps5_constant_state *state = &context->constants[1][0];
+@@ -14629,7 +14631,7 @@ ps5_clear_gpu_color(struct ps5_context *context, unsigned buffers,
+    }
+ 
+    const unsigned first_layer = surface->first_layer, last_layer = surface->last_layer;
+-   const bool selected_target = scissor_state || first_layer || last_layer;
++   const bool selected_target = scissor_state || first_layer || last_layer || context->framebuffer.nr_cbufs != 1;
+    for (unsigned layer = first_layer; layer <= last_layer; ++layer) {
+       uint16_t viewport_valid = context->viewport_valid;
+       bool framebuffer_valid = context->framebuffer_valid;
+@@ -14662,9 +14664,9 @@ ps5_clear_gpu_color(struct ps5_context *context, unsigned buffers,
+        * that disabled accounting after query state is restored.
+        * Only this validated color operation may defer its internal fan. The
+        * caller has already completed any CPU depth/stencil part of a mixed clear. */
+-      context->deferred_blitter_draw = buffers == PIPE_CLEAR_COLOR0;
++      context->deferred_blitter_draw = defer;
+       if (selected_target) {
+-         struct pipe_surface selected = *surface;
++         struct pipe_surface selected = context->framebuffer.cbufs[index];
+          selected.first_layer = selected.last_layer = layer;
+          util_blitter_clear_render_target(blitter, &selected, &quantized,
+                                            left, bottom, right - left, top - bottom);
+@@ -14689,6 +14691,33 @@ ps5_clear_gpu_color(struct ps5_context *context, unsigned buffers,
+    return true;
+ }
+ 
++static bool
++ps5_clear_gpu_color(struct ps5_context *context, unsigned buffers,
++                    uint32_t color_clear_mask,
++                    const struct pipe_scissor_state *scissor_state,
++                    const union pipe_color_union *color)
++{
++   const unsigned targets = (buffers & PIPE_CLEAR_COLOR) / PIPE_CLEAR_COLOR0;
++   if (!context || !targets ||
++       (!PS5_FAST(CLEAR) && (targets != 1 || context->framebuffer.nr_cbufs != 1)))
++      return false;
++   u_foreach_bit(i, targets)
++      if (!ps5_clear_gpu_target(context, i, true, color_clear_mask, false, scissor_state, color))
++         return false;
++   /* All or none of them: what follows a partial success would be the CPU path. */
++   u_foreach_bit(i, targets) {
++      if (!ps5_clear_gpu_target(context, i, false, color_clear_mask,
++                                !(buffers & ~PIPE_CLEAR_COLOR), scissor_state, color)) {
++         if (i == (unsigned)ffs(targets) - 1)
++            return false;
++         context->last_draw_status = -30;
++      }
++      if (context->last_draw_status != 0)
++         break;
++   }
++   return true;
++}
++
+ static bool
+ ps5_clear_gpu_depth_stencil(struct ps5_context *context, unsigned buffers,
+                             uint8_t stencil_clear_mask,
+@@ -14708,7 +14737,9 @@ ps5_clear_gpu_depth_stencil(struct ps5_context *context, unsigned buffers,
+    const struct ps5_resource *target = (const struct ps5_resource *)surface.texture;
+    if (!target || (target->base.target != PIPE_TEXTURE_2D &&
+                    target->base.target != PIPE_TEXTURE_2D_ARRAY) ||
+-       target->base.nr_samples > 1 || target->base.nr_storage_samples > 1 ||
++       ((target->base.nr_samples > 1 || target->base.nr_storage_samples > 1) &&
++        !(PS5_FAST(CLEAR) && PS5_ENABLE_MSAA4_CANDIDATE && target->base.nr_samples == 4 &&
++          target->base.nr_storage_samples == 4)) ||
+        target->base.last_level || !target->base.array_size ||
+        target->base.depth0 != 1 || !context->framebuffer.width || !context->framebuffer.height ||
+        target->base.width0 > PS5_MAX_DEPTH_WIDTH || target->base.height0 > PS5_MAX_DEPTH_HEIGHT ||
+@@ -14719,11 +14750,12 @@ ps5_clear_gpu_depth_stencil(struct ps5_context *context, unsigned buffers,
+        (surface.format != PIPE_FORMAT_Z32_FLOAT &&
+         surface.format != PIPE_FORMAT_Z32_FLOAT_S8X24_UINT) ||
+        target->base.format != surface.format || !target->data ||
+-       ps5_tiled_depth_surface_size(target->base.width0, target->base.height0, 1) >
++       ps5_tiled_depth_surface_size(target->base.width0, target->base.height0, MAX2(target->base.nr_samples, 1)) >
+           target->allocation_size / (surface.last_layer + 1u) ||
+        ((buffers & PIPE_CLEAR_STENCIL) &&
+         (surface.format != PIPE_FORMAT_Z32_FLOAT_S8X24_UINT || !target->stencil_data ||
+-         ps5_tiled_stencil_surface_size(target->base.width0, target->base.height0) >
++         ps5_tiled_stencil_surface_size_samples(target->base.width0, target->base.height0,
++                                                MAX2(target->base.nr_samples, 1)) >
+             target->stencil_allocation_size / (surface.last_layer + 1u))))
+       return false;
+    unsigned left, bottom, right, top;
+@@ -15052,6 +15084,32 @@ ps5_clear_full_tiled_color(struct ps5_resource *target,
+    return true;
+ }
+ 
++/* Only for the log: every kind of clear the CPU had to do, at 1, 1000, 2000... */
++static void
++ps5_note_cpu_clear(const struct ps5_context *context, const char *what, const struct pipe_surface *at,
++                   unsigned buffers, unsigned mask, bool scissor)
++{
++   static struct { const char *what; unsigned key[7], count; } kinds[48];
++   if (!at->texture)
++      return;
++   const unsigned key[7] = {buffers, mask, at->format | scissor << 16, context->framebuffer.width,
++                            context->framebuffer.height, at->texture->nr_samples | context->framebuffer.nr_cbufs << 8,
++                            at->level};
++   for (unsigned i = 0; i < ARRAY_SIZE(kinds); ++i) {
++      if (kinds[i].what && (kinds[i].what != what || memcmp(kinds[i].key, key, sizeof(key))))
++         continue;
++      kinds[i].what = what;
++      memcpy(kinds[i].key, key, sizeof(key));
++      if (kinds[i].count++ % 1000 == 0)
++         printf("[ps5-gallium] clear on the CPU, %s, %u so far: buffers=%x mask=%x format=%u/%u size=%ux%u samples=%u "
++                "targets=%u level=%u layers=%u-%u scissor=%d linear=%d\n", what, kinds[i].count, buffers, mask, at->format,
++                at->texture->format, context->framebuffer.width, context->framebuffer.height, at->texture->nr_samples,
++                context->framebuffer.nr_cbufs, at->level, at->first_layer, at->last_layer, scissor,
++                ((const struct ps5_resource *)at->texture)->render_staging_size != 0);
++      return;
++   }
++}
++
+ static void
+ ps5_clear(struct pipe_context *base, unsigned buffers,
+           uint32_t color_clear_mask, uint8_t stencil_clear_mask,
+@@ -15081,6 +15139,9 @@ ps5_clear(struct pipe_context *base, unsigned buffers,
+          if (context->last_draw_status != 0)
+             return;
+       } else {
++         if (ps5_times_on && resource)
++            ps5_note_cpu_clear(context, "depth", &context->framebuffer.zsbuf, depth_buffers, stencil_clear_mask,
++                               scissor_state != NULL);
+          ps5_draw_batch_drain_buffer(resource ? &resource->base : NULL);
+          if (!ps5_clear_depth_stencil(context, depth_buffers, stencil_clear_mask,
+                                       scissor_state, depth, stencil))
+@@ -15095,16 +15156,9 @@ ps5_clear(struct pipe_context *base, unsigned buffers,
+       if (!buffers || context->last_draw_status != 0)
+          return;
+    }
+-   static unsigned cpu_clears; /* only for the log */
+-   if (ps5_times_on && context && context->framebuffer.nr_cbufs && context->framebuffer.cbufs[0].texture &&
+-       cpu_clears < 24) {
+-      const struct pipe_surface *at = &context->framebuffer.cbufs[0];
+-      ++cpu_clears;
+-      printf("[ps5-gallium] clear on the CPU: buffers=%x mask=%x format=%u/%u size=%ux%u samples=%u targets=%u "
+-             "level=%u layers=%u-%u scissor=%d\n", buffers, color_clear_mask, at->format, at->texture->format,
+-             context->framebuffer.width, context->framebuffer.height, at->texture->nr_samples,
+-             context->framebuffer.nr_cbufs, at->level, at->first_layer, at->last_layer, scissor_state != NULL);
+-   }
++   if (ps5_times_on && context && (buffers & PIPE_CLEAR_COLOR) && context->framebuffer.nr_cbufs)
++      ps5_note_cpu_clear(context, "color", &context->framebuffer.cbufs[ffs((buffers & PIPE_CLEAR_COLOR) / PIPE_CLEAR_COLOR0) - 1],
++                         buffers, color_clear_mask, scissor_state != NULL);
+    /* GPU-only color clears stay ordered in the queue. CPU fallback writes
+     * must wait for any draw using the attachments they are about to modify. */
+    if (context)
+diff --git a/src/platform/ps5_fast.h b/src/platform/ps5_fast.h
+index bb4b274..a1a466d 100644
+--- a/src/platform/ps5_fast.h
++++ b/src/platform/ps5_fast.h
+@@ -51,10 +51,12 @@ enum {
+      * and 4x depth, instead of the CPU pixel by pixel. */
+     PS5_FAST_RESOLVE = 16384,
+     PS5_FAST_AHEAD = 32768, /* fetch what the next draws need; compare shader packages once */
++    PS5_FAST_CLEAR = 65536, /* the GPU clears 4x depth, and several targets at once */
+ };
+ #ifndef PS5_FAST_DEFAULT
+ #define PS5_FAST_DEFAULT (63u | PS5_FAST_GROUP | PS5_FAST_BC | PS5_FAST_LOCK | \
+-                          PS5_FAST_STORAGE | PS5_FAST_VERTEX | PS5_FAST_RESOLVE | PS5_FAST_AHEAD)
++                          PS5_FAST_STORAGE | PS5_FAST_VERTEX | PS5_FAST_RESOLVE | PS5_FAST_AHEAD | \
++                          PS5_FAST_CLEAR)
+ #endif
+ extern unsigned ps5_fast;       /* the bits above */
+ extern uint64_t ps5_package_builds; /* shader packages built so far */
+-- 
+2.98.0
+
