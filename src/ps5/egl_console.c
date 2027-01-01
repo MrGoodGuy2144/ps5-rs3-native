@@ -53,7 +53,7 @@ int egl_host_has_gl(const char* name) {
 /* The driver has looked for its switches before env.txt was read. */
 void ps5_opengl_read_settings(void);
 void ps5_opengl_full_write_call(const void* return_address);
-extern uint64_t ps5_gl_thread_counts[3]; /* of the second thread: maps without and with waiting, fences */
+extern uint64_t ps5_gl_thread_counts[4]; /* of the second thread: maps without and with waiting, fences, framebuffer checks */
 extern const void* core_full_write_call;
 void egl_host_settings(void) {
   ps5_opengl_read_settings();
@@ -94,9 +94,9 @@ void egl_host_times(int frames) {
   n = 0;
   for (int i = 0; i < 8; ++i) n += snprintf(b + n, sizeof b - (size_t)n, "%s%s %.1f", i ? ", " : "", why[i], (double)c[i] / frames);
   core_log("draws per frame, and why some are not batched: %s", b);
-  uint64_t m[3];
-  for (int i = 0; i < 3; ++i) m[i] = __atomic_exchange_n(&ps5_gl_thread_counts[i], 0, __ATOMIC_RELAXED);
-  if (m[0] | m[1] | m[2]) core_log("second driver thread, per frame: %.1f maps without waiting, %.1f with, %.1f fences", (double)m[0] / frames, (double)m[1] / frames, (double)m[2] / frames);
+  uint64_t m[4];
+  for (int i = 0; i < 4; ++i) m[i] = __atomic_exchange_n(&ps5_gl_thread_counts[i], 0, __ATOMIC_RELAXED);
+  if (m[0] | m[1] | m[2] | m[3]) core_log("second driver thread, per frame: %.1f maps without waiting, %.1f with, %.1f fences, %.1f framebuffer checks", (double)m[0] / frames, (double)m[1] / frames, (double)m[2] / frames, (double)m[3] / frames);
 }
 void egl_host_memory(void) {
   size_t ours, driver, all;

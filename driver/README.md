@@ -13,7 +13,7 @@ four objects that are rebuilt with `patches/` and `psbc/`:
 - `0013`: the wait between drawing into an image and reading it uses a new number each time. It always waited for a 1, which could still be there from the last use: then the next draw read an unfinished image (flickering blocks).
 - `0014`: every draw batch ends with a wait for its images, also for the display image and for images that are no textures (renderbuffers); before, a copy to the screen could overlap the next frame (part of switch 4096).
 - `0015`: with `PS5_GLTHREAD=1` (GL calls run on a second thread, by Mesa) the program no longer waits for that thread when it
-  maps a buffer to write or makes a fence. `PS5_GLTHREAD_WAITS=1` switches only this off.
+  maps a buffer to write, makes a fence or asks if a framebuffer is complete. `PS5_GLTHREAD_WAITS=1` switches only this off.
 - `9001`: off-screen surfaces up to 3840x2160 in every screen mode, because the client's window is one (src/ps5/egl.c).
 
 `make driver` (build.sh) makes `.local/gl-sdk`, and `make app` does it when needed. It needs two things, by default links:

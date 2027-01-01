@@ -1,4 +1,4 @@
-From 499f35289f68aab712cbd7f531eb06565a0b7087 Mon Sep 17 00:00:00 2001
+From 61184b50b28a359541d8a5272d85479cacef2648 Mon Sep 17 00:00:00 2001
 From: MrGoodGuy2144 <58582841+MrGoodGuy2144@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 02:19:30 -0500
 Subject: [PATCH] Second GL thread: no waiting at buffer maps that only write,
@@ -7,8 +7,8 @@ Subject: [PATCH] Second GL thread: no waiting at buffer maps that only write,
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
  src/egl/ps5_egl.c      |   4 +
- src/egl/ps5_glthread.h | 264 +++++++++++++++++++++++++++++++++++++++++
- 2 files changed, 268 insertions(+)
+ src/egl/ps5_glthread.h | 302 +++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 306 insertions(+)
  create mode 100644 src/egl/ps5_glthread.h
 
 diff --git a/src/egl/ps5_egl.c b/src/egl/ps5_egl.c
@@ -35,10 +35,10 @@ index 07ebaed..cfcafbb 100644
     context->magic = PS5_EGL_CONTEXT_MAGIC;
 diff --git a/src/egl/ps5_glthread.h b/src/egl/ps5_glthread.h
 new file mode 100644
-index 0000000..c144a98
+index 0000000..75233e2
 --- /dev/null
 +++ b/src/egl/ps5_glthread.h
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,302 @@
 +// PS5 OpenGL - OpenGL implementation for PlayStation 5.
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
@@ -47,6 +47,8 @@ index 0000000..c144a98
 + * answer at once, and the thread does the real call in its place of the order:
 + * - a map that only writes gets memory of its own, copied at glUnmapBuffer;
 + * - a fence gets its object at once, filled in later.
++ * - glCheckFramebufferStatus says "complete", as Mesa's own option for such
++ *   programs does, but not before the context has had many real answers.
 + * The jobs travel as glDeleteSync calls with an odd "sync": the only queued
 + * call with just a pointer, and real ones are even. */
 +
@@ -64,7 +66,7 @@ index 0000000..c144a98
 +#include "util/set.h"
 +#include "util/u_memory.h"
 +
-+enum { PS5_GL_MAP_MOST = 4 << 20, PS5_GL_MAPS = 4, PS5_GL_FENCE_READY = 1, PS5_GL_FENCE_QUEUED = 2 };
++enum { PS5_GL_MAP_MOST = 4 << 20, PS5_GL_MAPS = 4, PS5_GL_FENCE_READY = 1, PS5_GL_FENCE_QUEUED = 2, PS5_GL_REAL_CHECKS = 300 };
 +
 +struct ps5_gl_job {
 +   struct gl_sync_object *fence; /* else a map */
@@ -92,8 +94,16 @@ index 0000000..c144a98
 +   ps5_gl_full_write = return_address;
 +}
 +
-+/* For the log: maps without and with waiting, fences. */
-+uint64_t ps5_gl_thread_counts[3];
++/* For the log: maps without and with waiting, fences, framebuffer checks. */
++uint64_t ps5_gl_thread_counts[4];
++
++static void
++ps5_gl_report_check(GLenum target, GLenum status, bool answered)
++{
++   static unsigned shown;
++   if (status != GL_FRAMEBUFFER_COMPLETE && __atomic_fetch_add(&shown, 1, __ATOMIC_RELAXED) < 16)
++      printf("[ps5-egl] framebuffer not complete: target=%x status=%x program-knows=%d\n", target, status, answered);
++}
 +
 +static void
 +ps5_gl_queue_job(struct gl_context *ctx, struct ps5_gl_job *job)
@@ -110,6 +120,11 @@ index 0000000..c144a98
 +      return;
 +   }
 +   GET_CURRENT_CONTEXT(ctx);
++   if ((uintptr_t)sync & 2) { /* no pointer: a framebuffer target to check */
++      const GLenum target = (GLenum)((uintptr_t)sync >> 2);
++      ps5_gl_report_check(target, CALL_CheckFramebufferStatus(ctx->Dispatch.Current, (target)), false);
++      return;
++   }
 +   struct ps5_gl_job *job = (struct ps5_gl_job *)((uintptr_t)sync - 1);
 +   if (job->fence) {
 +      struct pipe_fence_handle *fence = NULL;
@@ -212,6 +227,28 @@ index 0000000..c144a98
 +   return (GLsync)fence;
 +}
 +
++static GLenum GLAPIENTRY
++ps5_gl_check_framebuffer(GLenum target)
++{
++   static _Thread_local struct { struct gl_context *ctx; unsigned real; } seen;
++   GET_CURRENT_CONTEXT(ctx);
++   __atomic_fetch_add(&ps5_gl_thread_counts[3], 1, __ATOMIC_RELAXED);
++   if (seen.ctx != ctx) {
++      seen.ctx = ctx;
++      seen.real = 0;
++   }
++   if (seen.real >= PS5_GL_REAL_CHECKS &&
++       (target == GL_FRAMEBUFFER || target == GL_DRAW_FRAMEBUFFER || target == GL_READ_FRAMEBUFFER)) {
++      CALL_DeleteSync(ctx->MarshalExec, ((GLsync)((uintptr_t)target << 2 | 3)));
++      return GL_FRAMEBUFFER_COMPLETE;
++   }
++   ++seen.real;
++   _mesa_glthread_finish(ctx);
++   const GLenum status = CALL_CheckFramebufferStatus(ctx->Dispatch.Current, (target));
++   ps5_gl_report_check(target, status, true);
++   return status;
++}
++
 +/* False if the fence is still on its way to the GL thread of its context. */
 +static bool
 +ps5_gl_fence_filled(struct gl_context *ctx, GLsync sync)
@@ -300,6 +337,7 @@ index 0000000..c144a98
 +   SET_FenceSync(ctx->MarshalExec, ps5_gl_fence);
 +   SET_ClientWaitSync(ctx->MarshalExec, ps5_gl_wait_fence);
 +   SET_GetSynciv(ctx->MarshalExec, ps5_gl_ask_fence);
++   SET_CheckFramebufferStatus(ctx->MarshalExec, ps5_gl_check_framebuffer);
 +}
 +
 +#endif
