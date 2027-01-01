@@ -43,6 +43,7 @@ static int g_debug;
 int core_debug(void) { return g_debug; }
 
 static void close_app(void) {
+  disk_finish(5);
   core_flush();
   if (sceSystemServiceLoadExec("exit", NULL) >= 0) sleep(10); /* the system ends the process meanwhile */
   _exit(0);

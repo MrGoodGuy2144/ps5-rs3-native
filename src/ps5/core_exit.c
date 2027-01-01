@@ -3,6 +3,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include "core_internal.h"
+#include "disk.h"
 #include "files.h"
 #include "loader.h"
 
@@ -76,6 +77,7 @@ void core_run_exit_handlers(void) {
   ps5___cxa_finalize(NULL);
   for (int i = 0; i < g_nimages; ++i) image_run_fini(&g_images[i]);
   files_flush_all(); /* what printf and fwrite still hold */
+  disk_finish(5);
 }
 
 _Noreturn void ps5_exit(int status) {

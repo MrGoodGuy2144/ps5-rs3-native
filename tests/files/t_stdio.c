@@ -18,9 +18,12 @@ char* ps5_setlocale(int, const char*);
 extern FILE *ps5_data_stdout, *ps5_data_stderr;
 
 static char A[300], B[300], C[300], x[70000], y[70000], data[70000];
-static size_t slurp(const char* p, char* to) { int fd = open(p, O_RDONLY); ssize_t n = fd < 0 ? 0 : read(fd, to, 70000); close(fd); return n < 0 ? 0 : (size_t)n; }
+/* The file itself: after the write cache has written everything out. */
+size_t cache_step(int64_t, int64_t);
+static void settle(void) { while (cache_step(1ll << 40, INT64_MIN)) {} }
+static size_t slurp(const char* p, char* to) { settle(); int fd = open(p, O_RDONLY); ssize_t n = fd < 0 ? 0 : read(fd, to, 70000); close(fd); return n < 0 ? 0 : (size_t)n; }
 static void same_files(const char* what) { size_t n = slurp(A, x), m = slurp(B, y); CHECK(n == m && !memcmp(x, y, n), "%s: files of %zu and %zu bytes", what, n, m); }
-static void prepare(const char* p, size_t n) { int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644); if (write(fd, data, n) != (ssize_t)n) abort(); close(fd); }
+static void prepare(const char* p, size_t n) { settle(); int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644); if (write(fd, data, n) != (ssize_t)n) abort(); close(fd); }
 
 static void fuzz(void) {
   static const char* const modes[] = {"r", "w", "a", "r+", "w+", "a+", "rb", "r+b", "wbe"};
@@ -118,7 +121,7 @@ int main(void) {
   for (int i = 0; i < 4; ++i) pthread_create(&th[i], NULL, writer, names[i]);
   for (int i = 0; i < 4; ++i) pthread_join(th[i], NULL);
   ps5_fclose(shared);
-  FILE* r = fopen(B, "r"); int lines = 0, marks = 0, bad = 0;
+  settle(); FILE* r = fopen(B, "r"); int lines = 0, marks = 0, bad = 0;
   while (fgets(x, 100, r)) { if (!strcmp(x, "[]\n")) ++marks; else if (strlen(x) == 18 && !memcmp(x, x + 9, 8)) ++lines; else ++bad; }
   fclose(r); CHECK(lines == 12000 && marks == 120 && !bad, "threads: %d lines, %d marks, %d mixed", lines, marks, bad);
 

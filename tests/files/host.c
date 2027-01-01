@@ -172,3 +172,7 @@ void disk_closed(int fd) { (void)fd; }
 int64_t disk_write(int fd, const void* p, size_t n) { return bsd_write(fd, p, n); }
 int64_t disk_read(int fd, void* p, size_t n) { return bsd_read(fd, p, n); }
 int disk_sync(int fd) { return bsd_fsync(fd); }
+/* The write cache is the real one: this thread writes out as often as it can, so that every order of things happens. */
+size_t cache_step(int64_t now, int64_t age);
+static void* write_out(void* unused) { (void)unused; for (int64_t i = 0;; ++i) { cache_step(i, i % 3); usleep(50); } return NULL; }
+__attribute__((constructor)) static void write_out_start(void) { pthread_t t; if (!getenv("NO_STEP")) pthread_create(&t, NULL, write_out, NULL); }

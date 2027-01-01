@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "files.h"
+#include "files_cache.h"
 #include "files_internal.h"
 
 #define PUSH 64          /* room for ungetc() before the buffer */
@@ -547,7 +548,7 @@ struct guest_file* ps5_freopen64(const char* restrict path, const char* restrict
     else { fd = old; ps5_fcntl64(fd, LINUX_F_SETFL, (have & ~LINUX_O_APPEND) | (flags & LINUX_O_APPEND)); }
   }
   if (fd >= 0 && old >= 0 && fd != old) { /* keep the number */
-    if (dup2(fd, old) >= 0) { ps5_close(fd); fd = old; } else ps5_close(old);
+    if (dup2(fd, old) >= 0) { cache_dup2(fd, old); ps5_close(fd); fd = old; } else ps5_close(old);
   }
   int e = g_errno;
   if (fd >= 0) { g->f.fileno = fd; set_mode(g, flags); }

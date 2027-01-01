@@ -10,20 +10,21 @@
 #include <unistd.h>
 #include "core.h"
 #include "core_internal.h"
+#include "disk.h"
 #include "loader.h"
 #include "sce.h"
 
-static int g_file = -1;
+int core_log_file = -1;
 static struct timespec g_start;
 
 void core_log_open(int go_on) {
   clock_gettime(CLOCK_MONOTONIC, &g_start);
   mkdir(GUEST_DIR, 0777);
   if (!go_on) rename(GUEST_DIR "/log.txt", GUEST_DIR "/log-before.txt"); /* the run before stays readable */
-  g_file = open(GUEST_DIR "/log.txt", O_WRONLY | O_CREAT | (go_on ? 0 : O_TRUNC) | O_APPEND, 0666);
+  core_log_file = open(GUEST_DIR "/log.txt", O_WRONLY | O_CREAT | (go_on ? 0 : O_TRUNC) | O_APPEND, 0666);
 }
 
-/* One write() per line: safe from any thread and from the crash handler. */
+/* With sync, one write() per line and no waiting for a lock: safe from the crash handler. */
 static void line(int sync, const char* fmt, va_list ap) {
   char b[1200];
   struct timespec t;
@@ -35,7 +36,9 @@ static void line(int sync, const char* fmt, va_list ap) {
   b[n++] = '\n';
   b[n] = 0;
   sceKernelDebugOutText(0, b); /* first: the drive may stand still */
-  if (g_file >= 0 && write(g_file, b, (size_t)n) == n && sync) fsync(g_file);
+  if (!sync && disk_log_later()) { disk_log(DISK_APP_LOG, b, (size_t)n); return; }
+  disk_log_try(DISK_APP_LOG); /* the lines before this one */
+  if (core_log_file >= 0 && write(core_log_file, b, (size_t)n) == n && sync) fsync(core_log_file);
 }
 void core_log(const char* fmt, ...) { va_list ap; va_start(ap, fmt); line(0, fmt, ap); va_end(ap); }
 void core_log_sync(const char* fmt, ...) { va_list ap; va_start(ap, fmt); line(1, fmt, ap); va_end(ap); }
@@ -60,7 +63,7 @@ void core_calls_note(const char* name, const char* image, unsigned long off) {
   if (write(g_calls, b, (size_t)n) < 0) g_note_calls = 0;
   errno = e;
 }
-void core_flush(void) { if (g_file >= 0) fsync(g_file); }
+void core_flush(void) { disk_log_try(DISK_APP_LOG); if (core_log_file >= 0) fsync(core_log_file); }
 
 void core_notify(const char* text) {
   static struct { uint8_t reserved[45]; char message[3075]; } request;

@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include "disk.h"
 #include "files.h"
+#include "files_cache.h"
 #include "files_internal.h"
 #include "net.h"
 
@@ -76,14 +77,15 @@ static int do_open(const char* path, int flags, unsigned mode) {
   int dev = device_by_path(path), h = host_flags(flags);
   if (dev) return device_open(dev, h);
   PATH(p, path);
-  int fd = open(p, h, mode & 07777);
+  int cut = (h & O_TRUNC) && (h & O_ACCMODE) != O_RDONLY; /* the cache empties it */
+  int fd = open(p, cut ? h & ~O_TRUNC : h, mode & 07777);
   if (fd < 0) { /* where the console's answer has another meaning */
     int e = errno;
     guest_fail();
     if (e == EMLINK && (flags & LINUX_O_NOFOLLOW)) g_errno = LINUX_ELOOP;
     return -1;
   }
-  disk_opened(fd);
+  if (cache_opened(fd, p, h, cut)) { guest_fail(); cache_closed(fd); close(fd); return -1; }
   return fd;
 }
 int ps5_open64(const char* path, int flags, ...) {
@@ -106,7 +108,7 @@ int ps5___open64_2(const char* path, int flags) {
 }
 int ps5_close(int fd) {
   net_log_close(fd);
-  disk_closed(fd);
+  cache_closed(fd);
   if ((unsigned)fd < MAX_FD) { __atomic_store_n(&device[fd], DEV_NONE, __ATOMIC_RELEASE); close_on_exec[fd] = 0; }
   return (int)guest_result(close(fd));
 }
@@ -117,7 +119,7 @@ int64_t ps5_read(int fd, void* p, size_t n) {
   if (n > MAX_IO) n = MAX_IO;
   switch (device_of(fd)) {
     case DEV_NONE: {
-      int64_t r = guest_result(disk_read(fd, p, n));
+      int64_t r = guest_result(cache_has(fd) ? cache_read(fd, p, n) : disk_read(fd, p, n));
       net_log_data(fd, 0, r, r < 0 ? g_errno : 0);
       return r;
     }
@@ -134,19 +136,19 @@ int64_t ps5_write(int fd, const void* p, size_t n) {
   if (files_output >= 0 && (fd == 1 || fd == 2)) fd = files_output;
   if (n > MAX_IO) n = MAX_IO;
   if (device_of(fd)) return (int64_t)n;
-  int64_t r = guest_result(disk_write(fd, p, n));
+  int64_t r = guest_result(cache_has(fd) ? cache_write(fd, p, n) : disk_write(fd, p, n));
   net_log_data(fd, 1, r, r < 0 ? g_errno : 0);
   return r;
 }
-int64_t ps5_lseek64(int fd, int64_t off, int whence) { return device_of(fd) ? 0 : guest_result(lseek(fd, off, whence)); }
+int64_t ps5_lseek64(int fd, int64_t off, int whence) { return device_of(fd) ? 0 : guest_result(cache_has(fd) ? cache_seek(fd, off, whence) : lseek(fd, off, whence)); }
 int64_t ps5_lseek(int fd, int64_t off, int whence) { return ps5_lseek64(fd, off, whence); }
 int ps5_fsync(int fd) {
   if (device_of(fd)) { g_errno = LINUX_EINVAL; return -1; }
-  return (int)guest_result(disk_sync(fd));
+  return (int)guest_result(cache_has(fd) ? cache_sync(fd) : disk_sync(fd));
 }
 int ps5_ftruncate64(int fd, int64_t n) {
   if (device_of(fd)) { g_errno = LINUX_EINVAL; return -1; }
-  return (int)guest_result(ftruncate(fd, n));
+  return (int)guest_result(cache_has(fd) ? cache_truncate(fd, n) : ftruncate(fd, n));
 }
 
 /* ---- attributes ---- */
@@ -159,7 +161,7 @@ static void convert(const struct stat* h, struct linux_stat* l) {
   l->st_uid = h->st_uid;
   l->st_gid = h->st_gid;
   l->st_rdev = (uint64_t)h->st_rdev;
-  l->st_size = h->st_size;
+  l->st_size = S_ISREG(h->st_mode) ? cache_size((uint64_t)h->st_dev, (uint64_t)h->st_ino, h->st_size) : h->st_size;
   l->st_blksize = h->st_blksize;
   l->st_blocks = h->st_blocks;
   l->st_atim[0] = h->st_atim.tv_sec; l->st_atim[1] = h->st_atim.tv_nsec;
@@ -273,8 +275,8 @@ static int lock_request(int fd, int cmd, struct linux_flock* l) {
   if (l->l_type < LINUX_F_RDLCK || l->l_type > LINUX_F_UNLCK) { g_errno = LINUX_EINVAL; return -1; }
   if (cmd == LINUX_F_GETLK && l->l_type == LINUX_F_UNLCK) { g_errno = LINUX_EINVAL; return -1; }
   if (l->l_whence == SEEK_SET) start = 0;
-  else if (l->l_whence == SEEK_CUR) { start = lseek(fd, 0, SEEK_CUR); if (start < 0) return guest_fail(); }
-  else if (l->l_whence == SEEK_END) start = h.st_size;
+  else if (l->l_whence == SEEK_CUR) { start = ps5_lseek64(fd, 0, SEEK_CUR); if (start < 0) return guest_fail(); }
+  else if (l->l_whence == SEEK_END) start = cache_size((uint64_t)h.st_dev, (uint64_t)h.st_ino, h.st_size);
   else { g_errno = LINUX_EINVAL; return -1; }
   if (__builtin_add_overflow(start, l->l_start, &start)) { g_errno = LINUX_EOVERFLOW; return -1; }
   if (start < 0 || (l->l_len < 0 && start + l->l_len < 0)) { g_errno = LINUX_EINVAL; return -1; }
@@ -296,6 +298,7 @@ int ps5_fcntl64(int fd, int cmd, ...) {
   }
   switch (cmd) {
     case LINUX_F_DUPFD: case LINUX_F_DUPFD_CLOEXEC:
+      if (cache_has(fd) && cache_forget(fd)) return guest_fail(); /* both share one place in the file */
       r = fcntl(fd, cmd == LINUX_F_DUPFD ? F_DUPFD : F_DUPFD_CLOEXEC, n);
       if (r < 0) return guest_fail();
       if (r < MAX_FD) __atomic_store_n(&device[r], (uint8_t)device_of(fd), __ATOMIC_RELEASE);
@@ -310,7 +313,9 @@ int ps5_fcntl64(int fd, int cmd, ...) {
       close_on_exec[fd] = n & 1;
       return 0;
     case LINUX_F_GETFL: r = fcntl(fd, F_GETFL, 0); return r < 0 ? guest_fail() : linux_flags(r);
-    case LINUX_F_SETFL: /* only these can be changed later; Linux ignores the others */
+    case LINUX_F_SETFL:
+      if (cache_has(fd) && cache_forget(fd)) return guest_fail();
+      /* only these can be changed later; Linux ignores the others */
       return (int)guest_result(fcntl(fd, F_SETFL, host_flags(n & (LINUX_O_APPEND | LINUX_O_NONBLOCK | LINUX_O_ASYNC | LINUX_O_DIRECT))));
     case LINUX_F_GETLK: case LINUX_F_SETLK: case LINUX_F_SETLKW: return lock_request(fd, cmd, arg);
   }

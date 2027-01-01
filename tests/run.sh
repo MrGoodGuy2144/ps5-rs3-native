@@ -62,7 +62,7 @@ sdl() { bash "$root/tests/sdl/run.sh"; }
 egl() { bash "$root/tests/egl/run.sh"; }
 # Writing files behind the program's back, under the thread checker.
 disk() {
-  local o=$root/build/tests/disk; rm -rf "$o"; mkdir -p "$o/disk-data"; cp "$root"/src/ps5/disk.[ch] "$o/" # a copy, so that it finds the test's core.h
+  local o=$root/build/tests/disk; rm -rf "$o"; mkdir -p "$o/disk-data"; cp "$root"/src/ps5/disk.[ch] "$root"/src/ps5/files_cache.h "$o/" # a copy, so that it finds the test's core.h
   cd "$o" && gcc -O1 -g -fsanitize=thread -I. -I"$root/tests/disk/fake" -o t_disk "$root/tests/disk/t_disk.c" disk.c -lpthread || { echo "FAIL disk (compile)"; return; }
   nice -n 15 timeout 60 ./t_disk >out.txt 2>&1 && ! grep -q WARNING out.txt && echo "ok   disk" || echo "FAIL disk (see $o/out.txt)"
 }

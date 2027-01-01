@@ -16,7 +16,7 @@ one() {
 export -f one; export out
 printf '%s\n' src/ps5/files_*.c | xargs -P4 -I{} bash -c 'one {}'
 # Nothing else of the console may be used: a new name must be looked at first.
-extra=$(nm -u "$out"/files_*.o | awk '/ U /{print $2}' | sort -u | grep -vE '^(ps5_|disk_|bsd_|files_|core_|utf8_|is_socket$|net_|linux_errno$|g_guest_path$|mem(cpy|set|move|cmp)$)' |
+extra=$(nm -u "$out"/files_*.o | awk '/ U /{print $2}' | sort -u | grep -vE '^(ps5_|disk_|cache_|bsd_|files_|core_|utf8_|is_socket$|net_|linux_errno$|g_guest_path$|mem(cpy|set|move|cmp)$)' |
   grep -vxE 'a(cos|sin)f?|cosf?|expf?|fmodf?|ldexpf|log(2|10|f)?|powf?|sin(cos)?f?|tanf?|strlen' || true)
 [[ -z $extra ]] || { echo "unexpected console functions: $extra"; exit 1; }
 rm -f "$out/libfiles.a"; ar rcs "$out/libfiles.a" "$out"/files_*.o

@@ -9,6 +9,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+int core_log_file = -1;
+size_t cache_step(int64_t now, int64_t age) { (void)now; (void)age; return 0; } /* has its own test */
 static char last[600];
 void core_log(const char* f, ...) { va_list a; va_start(a, f); vsnprintf(last, sizeof last, f, a); va_end(a); puts(last); }
 static void* work(void* a) {

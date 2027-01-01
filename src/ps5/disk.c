@@ -9,8 +9,11 @@
 #include <unistd.h>
 #include "core.h"
 #include "core_internal.h"
+#include "files_cache.h"
 
 enum { MOST = 4096, PAUSE_US = 200000, ROOM = 256 << 10, SLOW_MS = 250 };
+static size_t g_waiting = 1; /* bytes; not known yet */
+static int g_running, g_finish;
 enum { WRITE, READ, SYNC, KINDS };
 static const char* const kind_name[KINDS] = {"write", "read", "flush"};
 static uint8_t g_file[MOST];
@@ -60,33 +63,39 @@ int disk_sync(int fd) {
 
 /* ---- logs that are written later ---- */
 static struct { const char *name, *before; pthread_mutex_t adding, writing; char text[2][ROOM]; size_t used, lost, size; int half, fd; } g_log[DISK_LOGS] = {
-  {.name = GUEST_DIR "/driver.txt", .before = GUEST_DIR "/driver-before.txt", .adding = PTHREAD_MUTEX_INITIALIZER, .writing = PTHREAD_MUTEX_INITIALIZER, .fd = -1}};
+  {.name = GUEST_DIR "/driver.txt", .before = GUEST_DIR "/driver-before.txt", .adding = PTHREAD_MUTEX_INITIALIZER, .writing = PTHREAD_MUTEX_INITIALIZER, .fd = -1},
+  {.adding = PTHREAD_MUTEX_INITIALIZER, .writing = PTHREAD_MUTEX_INITIALIZER, .fd = -1}};
 void disk_log(int i, const char* text, size_t n) {
   pthread_mutex_lock(&g_log[i].adding);
   if (g_log[i].used + n > ROOM) g_log[i].lost += n;
   else { memcpy(g_log[i].text[g_log[i].half] + g_log[i].used, text, n); g_log[i].used += n; }
   pthread_mutex_unlock(&g_log[i].adding);
 }
-static void log_flush(int i) {
-  pthread_mutex_lock(&g_log[i].writing);
-  pthread_mutex_lock(&g_log[i].adding);
+static void log_flush(int i, int try) {
+  if (!try) { pthread_mutex_lock(&g_log[i].writing); pthread_mutex_lock(&g_log[i].adding); }
+  else {
+    if (pthread_mutex_trylock(&g_log[i].writing)) return;
+    if (pthread_mutex_trylock(&g_log[i].adding)) { pthread_mutex_unlock(&g_log[i].writing); return; }
+  }
   const char* text = g_log[i].text[g_log[i].half];
   size_t n = g_log[i].used, lost = g_log[i].lost;
   g_log[i].half ^= 1;
   g_log[i].used = g_log[i].lost = 0;
   pthread_mutex_unlock(&g_log[i].adding);
-  if (n && (g_log[i].fd < 0 || g_log[i].size > (size_t)2 << 20)) {
+  if (i == DISK_APP_LOG) { if (n && core_log_file >= 0 && write(core_log_file, text, n) < 0) lost += n; }
+  else if (n && (g_log[i].fd < 0 || g_log[i].size > (size_t)2 << 20)) {
     if (g_log[i].fd >= 0) { disk_closed(g_log[i].fd); close(g_log[i].fd); }
     rename(g_log[i].name, g_log[i].before);
     g_log[i].fd = open(g_log[i].name, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     g_log[i].size = 0;
     disk_opened(g_log[i].fd);
   }
-  if (n && g_log[i].fd >= 0 && disk_write(g_log[i].fd, text, n) > 0) g_log[i].size += n;
+  if (i != DISK_APP_LOG && n && g_log[i].fd >= 0 && disk_write(g_log[i].fd, text, n) > 0) g_log[i].size += n;
   pthread_mutex_unlock(&g_log[i].writing);
   if (lost) core_log("drive: %zu bytes of a log left out, it could not be written fast enough", lost);
 }
-void disk_log_flush(void) { for (int i = 0; i < DISK_LOGS; ++i) log_flush(i); }
+void disk_log_flush(void) { for (int i = 0; i < DISK_LOGS; ++i) log_flush(i, 0); }
+void disk_log_try(int i) { log_flush(i, 1); }
 
 /* ---- the thread that writes them ---- */
 #ifndef __linux__
@@ -100,13 +109,24 @@ static void* writer(void* unused) {
   for (;;) {
     usleep(PAUSE_US);
     disk_log_flush();
+    int finish = __atomic_load_n(&g_finish, __ATOMIC_ACQUIRE);
+    size_t left = cache_step(now_ns(), finish ? INT64_MIN : 1000000000);
+    __atomic_store_n(&g_waiting, left, __ATOMIC_RELEASE);
+    if (finish && !left) __atomic_store_n(&g_finish, 0, __ATOMIC_RELEASE);
+    /* A second of waiting: until then most blocks are full. */
   }
   return NULL;
 }
 void disk_start(void) {
   pthread_t t;
   int e = pthread_create(&t, NULL, writer, NULL);
-  if (e) core_log("drive: no thread for writing out (error %d)", e); else pthread_detach(t);
+  if (e) core_log("drive: no thread for writing out (error %d)", e); else { pthread_detach(t); __atomic_store_n(&g_running, 1, __ATOMIC_RELEASE); }
+}
+int disk_log_later(void) { return __atomic_load_n(&g_running, __ATOMIC_ACQUIRE); }
+void disk_finish(int seconds) {
+  if (!disk_log_later()) return;
+  __atomic_store_n(&g_finish, 1, __ATOMIC_RELEASE);
+  for (int i = 0; i < seconds * 50 && __atomic_load_n(&g_finish, __ATOMIC_ACQUIRE); ++i) usleep(20000);
 }
 
 void disk_report(void) {
@@ -121,5 +141,5 @@ void disk_report(void) {
     int64_t since = __atomic_load_n(&g_now[k].since, __ATOMIC_ACQUIRE);
     if (since && now - since > 1000000000) core_log("drive: a %s of file %d has been running for %lld ms", kind_name[k], g_now[k].fd, (long long)(now - since) / 1000000);
   }
-  core_log("drive: %s", b);
+  core_log("drive: %s; %zu KB waiting", b, __atomic_load_n(&g_waiting, __ATOMIC_ACQUIRE) >> 10);
 }
