@@ -103,6 +103,7 @@ int ps5___open64_2(const char* path, int flags) {
   return do_open(path, flags, 0);
 }
 int ps5_close(int fd) {
+  net_log_close(fd);
   if ((unsigned)fd < MAX_FD) { __atomic_store_n(&device[fd], DEV_NONE, __ATOMIC_RELEASE); close_on_exec[fd] = 0; }
   return (int)guest_result(close(fd));
 }
@@ -112,7 +113,11 @@ int ps5_close(int fd) {
 int64_t ps5_read(int fd, void* p, size_t n) {
   if (n > MAX_IO) n = MAX_IO;
   switch (device_of(fd)) {
-    case DEV_NONE: return guest_result(read(fd, p, n));
+    case DEV_NONE: {
+      int64_t r = guest_result(read(fd, p, n));
+      net_log_data(fd, 0, r, r < 0 ? g_errno : 0);
+      return r;
+    }
     case DEV_NULL: return 0;
     case DEV_ZERO: ps5_memset(p, 0, n); return (int64_t)n;
     default:
@@ -125,7 +130,10 @@ int files_output = -1;
 int64_t ps5_write(int fd, const void* p, size_t n) {
   if (files_output >= 0 && (fd == 1 || fd == 2)) fd = files_output;
   if (n > MAX_IO) n = MAX_IO;
-  return device_of(fd) ? (int64_t)n : guest_result(write(fd, p, n));
+  if (device_of(fd)) return (int64_t)n;
+  int64_t r = guest_result(write(fd, p, n));
+  net_log_data(fd, 1, r, r < 0 ? g_errno : 0);
+  return r;
 }
 int64_t ps5_lseek64(int fd, int64_t off, int whence) { return device_of(fd) ? 0 : guest_result(lseek(fd, off, whence)); }
 int64_t ps5_lseek(int fd, int64_t off, int whence) { return ps5_lseek64(fd, off, whence); }

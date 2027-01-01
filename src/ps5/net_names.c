@@ -179,6 +179,7 @@ int ps5_getaddrinfo(const char* node, const char* service, const struct linux_ad
     /* The console has no IPv6: names have IPv4 addresses only. */
     if (want6 && !mapped) return LINUX_EAI_NODATA;
     int n = lookup(node, ip);
+    if (core_debug()) core_log("net: name %.100s: %d", node, n);
     if (n < 0) return n;
     for (int i = 0; i < n && !r; ++i) r = add(&tail, &h, (struct address){ip[i], NULL, 0, want6}, port, i ? NULL : canonical);
   }

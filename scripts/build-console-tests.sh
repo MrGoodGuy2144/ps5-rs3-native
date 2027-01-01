@@ -30,4 +30,6 @@ if [[ ${1:-} == --all ]]; then
   fi
 fi
 python3 -I scripts/check-console-tests.py
+# The client checks HTTPS servers against this list; without it every such connection fails.
+install -Dm644 /etc/ssl/certs/ca-certificates.crt "$out/root/etc/ssl/certs/ca-certificates.crt"
 echo "Test data: $PWD/$out ($(ls "$out/tests" | wc -l) files)"

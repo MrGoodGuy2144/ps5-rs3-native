@@ -159,3 +159,6 @@ int bsd_getdents(int fd, char* buf, size_t n) {
   }
   return (int)(o - buf);
 }
+/* src/ps5/net_log.c */
+void net_log_close(int fd) { (void)fd; }
+void net_log_data(int fd, int sending, int64_t n, int error) { (void)fd; (void)sending; (void)n; (void)error; }

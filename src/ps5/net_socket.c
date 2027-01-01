@@ -92,7 +92,10 @@ int ps5_bind(int s, const void* a, uint32_t n) {
 int ps5_connect(int s, const void* a, uint32_t n) {
   uint8_t b[ADDR_MAX];
   uint32_t len = address_to_console(a, n, b);
-  return len ? (int)guest_result(connect(s, (struct sockaddr*)b, len)) : fail(LINUX_EAFNOSUPPORT);
+  if (!len) return fail(LINUX_EAFNOSUPPORT);
+  int r = (int)guest_result(connect(s, (struct sockaddr*)b, len));
+  net_log_connect(s, a, n, r ? guest_self()->guest_errno : 0);
+  return r;
 }
 int ps5_listen(int s, int n) { return (int)guest_result(listen(s, n)); }
 int ps5_shutdown(int s, int how) { return (int)guest_result(shutdown(s, how)); }
@@ -129,7 +132,9 @@ int64_t ps5_sendto(int s, const void* data, size_t n, int flags, const void* to,
   uint32_t len = to ? address_to_console(to, to_n, b) : 0;
   if (f < 0) { CORE_LOG_ONCE("send flags %#x refused", flags); return fail(LINUX_EOPNOTSUPP); }
   if (to && !len) return fail(LINUX_EINVAL);
-  return guest_result(to ? sendto(s, data, n, f, (struct sockaddr*)b, len) : send(s, data, n, f));
+  int64_t r = guest_result(to ? sendto(s, data, n, f, (struct sockaddr*)b, len) : send(s, data, n, f));
+  net_log_data(s, 1, r, r < 0 ? guest_self()->guest_errno : 0);
+  return r;
 }
 int64_t ps5_send(int s, const void* data, size_t n, int flags) { return ps5_sendto(s, data, n, flags, NULL, 0); }
 int64_t ps5_recvfrom(int s, void* data, size_t n, int flags, void* from, uint32_t* from_n) {
@@ -139,7 +144,8 @@ int64_t ps5_recvfrom(int s, void* data, size_t n, int flags, void* from, uint32_
   /* MSG_TRUNC here asks for the real length of a datagram; the console cannot do that. */
   if (f < 0 || (flags & 0x20)) { CORE_LOG_ONCE("recv flags %#x refused", flags); return fail(LINUX_EOPNOTSUPP); }
   int64_t r = from ? recvfrom(s, data, n, f, (struct sockaddr*)b, &len) : recv(s, data, n, f);
-  if (r < 0) return guest_fail();
+  if (r < 0) { guest_fail(); net_log_data(s, 0, -1, guest_self()->guest_errno); return -1; }
+  if (n) net_log_data(s, 0, flags & 2 /* peek */ ? 1 : r, 0);
   if (from) give(b, len, from, from_n);
   return r;
 }
@@ -231,7 +237,7 @@ int ps5_ioctl(int fd, uint64_t request, void* arg) {
   int on;
   switch (request) {
     case LINUX_FIONREAD:
-      if (is_socket(fd)) { *(int*)arg = waiting_bytes(fd); return 0; }
+      if (is_socket(fd)) { *(int*)arg = waiting_bytes(fd); net_log_look(fd); return 0; }
       return (int)guest_result(ioctl(fd, FIONREAD, arg));
     case LINUX_FIONBIO:
       on = *(int*)arg;

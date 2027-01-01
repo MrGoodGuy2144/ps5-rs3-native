@@ -51,3 +51,4 @@ int64_t host_zone_offset(int64_t utc, int* summer) {
   return t.tm_gmtoff;
 }
 int* fake_errno(void) { return &fake_thread.guest_errno; }
+int core_debug(void) { return 1; }

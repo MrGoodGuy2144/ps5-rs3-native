@@ -22,3 +22,10 @@ int dns_question(uint8_t* packet, int room, uint16_t id, const char* name); /* l
 /* Number of addresses, or a Linux EAI_ number; 0 = this is not the answer to that question. */
 int dns_answer(const uint8_t* packet, int n, const uint8_t* question, int question_n, uint32_t* out, int max, uint32_t* ttl);
 int dns_lookup(const char* name, uint32_t* out, int max, uint32_t* ttl);
+
+/* net_log.c: a debug log of connections */
+void net_log_connect(int fd, const void* address, uint32_t n, int result);
+void net_log_data(int fd, int sending, int64_t n, int error);
+void net_log_look(int fd);
+void net_log_close(int fd);
+void net_log_all(void);

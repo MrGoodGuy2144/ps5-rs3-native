@@ -10,6 +10,7 @@
 #include "core_internal.h"
 #include "crash_regs.h"
 #include "loader.h"
+#include "net.h"
 #include "trace.h"
 
 enum { MOST = 256, DEPTH = 28, WORDS = 1200 };
@@ -77,6 +78,7 @@ static void report(void) {
     core_log("%s", b);
     if (!ready) usleep(50000); /* a late answer must not land in the next note */
   }
+  net_log_all();
   core_log_sync("==== end");
 }
 
