@@ -1,0 +1,97 @@
+From 48a0c16533905ef7bbae34be5e71d7fdfdd216cd Mon Sep 17 00:00:00 2001
+From: MrGoodGuy2144 <58582841+MrGoodGuy2144@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 02:54:38 -0500
+Subject: [PATCH] Image copies on the GPU
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gallium/ps5/ps5_screen.c | 51 +++++++++++++++++++++++++++++++++---
+ 1 file changed, 48 insertions(+), 3 deletions(-)
+
+diff --git a/src/gallium/ps5/ps5_screen.c b/src/gallium/ps5/ps5_screen.c
+index dd3aef2..8940149 100644
+--- a/src/gallium/ps5/ps5_screen.c
++++ b/src/gallium/ps5/ps5_screen.c
+@@ -8681,7 +8681,7 @@ ps5_blit_gpu_draw(struct ps5_context *context, const struct pipe_blit_info *info
+    return true;
+ }
+ 
+-/* Sample 0 of a 4x depth buffer, as the CPU path takes it. */
++/* Sample 0 of a 4x depth buffer, as the CPU path takes it. Also plain copies between buffers with one sample. */
+ static bool
+ ps5_resolve_gpu_depth(struct ps5_context *context, const struct pipe_blit_info *info)
+ {
+@@ -8694,7 +8694,9 @@ ps5_resolve_gpu_depth(struct ps5_context *context, const struct pipe_blit_info *
+    const struct ps5_resource *src = (const struct ps5_resource *)info->src.resource;
+    const struct ps5_resource *dst = (const struct ps5_resource *)info->dst.resource;
+    const struct pipe_box *from = &info->src.box, *to = &info->dst.box;
+-   if (src == dst || src->base.nr_samples != 4 || src->base.nr_storage_samples != 4 ||
++   const bool plain = src->base.nr_samples <= 1 && src->base.nr_storage_samples <= 1 &&
++      dst->base.nr_samples <= 1 && dst->base.nr_storage_samples <= 1 && !src->base.last_level;
++   if (src == dst || (!plain && (src->base.nr_samples != 4 || src->base.nr_storage_samples != 4)) ||
+        /* to one sample, or sample by sample to another 4x buffer */
+        !((dst->base.nr_samples <= 1 && dst->base.nr_storage_samples <= 1) ||
+          (dst->base.nr_samples == 4 && dst->base.nr_storage_samples == 4 && !info->sample0_only)) ||
+@@ -18821,15 +18823,58 @@ ps5_copy_identical_image(struct pipe_resource *dst_base, unsigned dst_level,
+    return true;
+ }
+ 
++/* As a draw in the batch, without waiting for earlier draws. */
++static bool
++ps5_copy_on_gpu(struct ps5_context *context, struct pipe_resource *dst, unsigned dst_level,
++                unsigned dst_x, unsigned dst_y, unsigned dst_z, struct pipe_resource *src,
++                unsigned src_level, const struct pipe_box *box)
++{
++   if (!PS5_FAST(RESOLVE) || !src || !dst || !box || src == dst || src->format != dst->format ||
++       box->depth != 1 || box->width <= 0 || box->height <= 0 ||
++       (uint64_t)(unsigned)box->width * (unsigned)box->height < PS5_GPU_BLIT_MIN_PIXELS)
++      return false;
++   struct pipe_blit_info info = {0};
++   /* A buffer that also has a stencil part needs the CPU copy. */
++   const bool depth = src->format == PIPE_FORMAT_Z32_FLOAT;
++   info.src.resource = src;
++   info.src.level = src_level;
++   info.src.format = src->format;
++   info.src.box = *box;
++   info.dst.resource = dst;
++   info.dst.level = dst_level;
++   info.dst.format = dst->format;
++   u_box_3d(dst_x, dst_y, dst_z, box->width, box->height, 1, &info.dst.box);
++   info.mask = depth ? PIPE_MASK_Z : PIPE_MASK_RGBA;
++   info.filter = PIPE_TEX_FILTER_NEAREST;
++   /* A copy keeps the samples, a resolve would not. */
++   if (src->nr_samples > 1 || dst->nr_samples > 1)
++      return false;
++   return depth ? ps5_resolve_gpu_depth(context, &info) : ps5_blit_gpu_color(context, &info);
++}
++
+ static void
+ ps5_resource_copy_region(struct pipe_context *base, struct pipe_resource *dst,
+                           unsigned dst_level, unsigned dst_x, unsigned dst_y, unsigned dst_z,
+                           struct pipe_resource *src, unsigned src_level,
+                           const struct pipe_box *src_box)
+ {
++   const char *path = "gpu";
++   if (ps5_copy_on_gpu((struct ps5_context *)base, dst, dst_level, dst_x, dst_y, dst_z, src, src_level, src_box))
++      goto done;
++   path = "cpu whole";
+    if (ps5_copy_identical_image(dst, dst_level, dst_x, dst_y, dst_z, src, src_level, src_box))
+-      return;
++      goto done;
++   path = "cpu";
+    util_resource_copy_region(base, dst, dst_level, dst_x, dst_y, dst_z, src, src_level, src_box);
++done:;
++   static unsigned images, shown; /* only for the log: some of the first, then few */
++   if (src && dst && src_box && src->target != PIPE_BUFFER) {
++      const unsigned n = p_atomic_inc_return(&images);
++      if ((n <= 12 || n % 512 == 0) && p_atomic_inc_return(&shown) <= 48)
++         printf("[ps5-gallium] copy %u: %s, formats %u %u, binds %x %x, samples %u %u, targets %u %u, levels %u/%u %u/%u, %dx%dx%d of %ux%u\n",
++                n, path, src->format, dst->format, src->bind, dst->bind, src->nr_samples, dst->nr_samples, src->target, dst->target,
++                src_level, src->last_level, dst_level, dst->last_level, src_box->width, src_box->height, src_box->depth, src->width0, src->height0);
++   }
+ }
+ 
+ static void
+-- 
+2.98.0
+

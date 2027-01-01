@@ -15,6 +15,8 @@ four objects that are rebuilt with `patches/` and `psbc/`:
 - `0015`: with `PS5_GLTHREAD=1` (GL calls run on a second thread, by Mesa) the program no longer waits for that thread when it
   maps a buffer to write, makes a fence or asks if a framebuffer is complete. `PS5_GLTHREAD_WAITS=1` switches only this off.
 - `0016`: releasing the resources of finished draws fetches their counts ahead; `ps5_opengl_worker()` for the app's profile.
+- `0017`: image copies (glCopyImageSubData) of plain color and depth images run on the GPU; they waited for it and copied by CPU (part of
+  switch 16384). The driver's `memcmp` is ours (`src/ps5/egl_memcmp.c`): the console's took a tenth of its time.
 - `9001`: off-screen surfaces up to 3840x2160 in every screen mode, because the client's window is one (src/ps5/egl.c).
 
 `make driver` (build.sh) makes `.local/gl-sdk`, and `make app` does it when needed. It needs two things, by default links:

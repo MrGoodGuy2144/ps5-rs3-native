@@ -51,7 +51,7 @@ for f in _Znwm=new _Znam=new _ZnwmRKSt9nothrow_t=new_nothrow _ZdlPv=delete _ZdaP
   renames+=(--redefine-sym "${f%=*}=gldrv_${f#*=}")
 done
 for f in malloc calloc realloc free posix_memalign malloc_usable_size sceKernelAllocateDirectMemory sceKernelReleaseDirectMemory \
-  printf vprintf fprintf vfprintf puts fputs putchar fflush getenv _Exit exit abort system popen pclose isatty mkstemp mkstemps openlog syslog __assert pthread_create; do
+  printf vprintf fprintf vfprintf puts fputs putchar fflush getenv _Exit exit abort system popen pclose isatty mkstemp mkstemps openlog syslog __assert pthread_create memcmp; do
   renames+=(--redefine-sym "$f=gldrv_$f")
 done
 for a in "$old"/sdk/lib/*.a; do
