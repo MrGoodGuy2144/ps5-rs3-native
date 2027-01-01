@@ -12,6 +12,7 @@
 #include "files_cache.h"
 
 enum { MOST = 4096, PAUSE_US = 200000, ROOM = 256 << 10, SLOW_MS = 250 };
+#define AGE_NS 8000000000
 static size_t g_waiting = 1; /* bytes; not known yet */
 static int g_running, g_finish;
 enum { WRITE, READ, SYNC, KINDS };
@@ -102,19 +103,38 @@ void disk_log_try(int i) { log_flush(i, 1); }
 #ifndef __linux__
 int scePthreadSetprio(pthread_t thread, int priority); /* 256 is the highest, 700 normal */
 #endif
+static int logs_full(void) {
+  int full = 0;
+  for (int i = 0; i < DISK_LOGS; ++i) {
+    pthread_mutex_lock(&g_log[i].adding);
+    full |= g_log[i].used > ROOM / 4;
+    pthread_mutex_unlock(&g_log[i].adding);
+  }
+  return full;
+}
+static int64_t g_hurry; /* since when; 0: no */
+void disk_hurry(int on) { __atomic_store_n(&g_hurry, on ? now_ns() : 0, __ATOMIC_RELEASE); }
 static void* writer(void* unused) {
+  int64_t told = 0;
   (void)unused;
 #ifndef __linux__
   scePthreadSetprio(pthread_self(), 500);
 #endif
-  for (;;) {
-    usleep(PAUSE_US);
-    disk_log_flush();
+  for (int round = 0;; ++round) {
+    for (int i = 0; i < PAUSE_US / 20000 && !__atomic_load_n(&g_hurry, __ATOMIC_ACQUIRE) && !__atomic_load_n(&g_finish, __ATOMIC_ACQUIRE); ++i) usleep(20000);
     int finish = __atomic_load_n(&g_finish, __ATOMIC_ACQUIRE);
-    size_t left = cache_step(now_ns(), finish ? INT64_MIN : 1000000000);
+    int64_t hurry = __atomic_load_n(&g_hurry, __ATOMIC_ACQUIRE);
+    if (hurry || finish) usleep(20000);
+    /* The client keeps databases without a journal and touches the same blocks again and again: a block goes out some
+     * seconds after its first change, or all of them at once when the PS5's menu opens, before one can end the app. */
+    size_t before = __atomic_load_n(&g_waiting, __ATOMIC_RELAXED), left = cache_step(now_ns(), finish || hurry ? INT64_MIN : AGE_NS);
     __atomic_store_n(&g_waiting, left, __ATOMIC_RELEASE);
+    if (hurry && hurry != told && !left) {
+      told = hurry;
+      core_log("drive: the PS5's menu is open; everything written after %lld ms (%zu KB waited)", (long long)(now_ns() - hurry) / 1000000, before >> 10);
+    }
+    if (finish || hurry || round % 5 == 0 || logs_full()) disk_log_flush(); /* each is a write() call, and those are counted */
     if (finish && !left) __atomic_store_n(&g_finish, 0, __ATOMIC_RELEASE);
-    /* A second of waiting: until then most blocks are full. */
   }
   return NULL;
 }

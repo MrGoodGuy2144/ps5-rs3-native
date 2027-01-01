@@ -8,6 +8,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include "disk.h"
 #include "core.h"
 #include "sdl_console.h"
 
@@ -241,6 +242,7 @@ int con_system_overlay(void)
     int result = sceSystemServiceGetStatus(status);
     const uint8_t *flags = (const uint8_t *)&status[1];
     int now = result ? -1 : flags[0] || flags[1];
+    if (now != last) disk_hurry(now == 1);
     if (now != last) con_log("sdl: system status %#x: overlay %d background %d", (unsigned)result, flags[0], flags[1]);
     last = now;
     return now;

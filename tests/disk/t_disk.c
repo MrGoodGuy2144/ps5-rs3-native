@@ -8,9 +8,20 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 int core_log_file = -1;
-size_t cache_step(int64_t now, int64_t age) { (void)now; (void)age; return 0; } /* has its own test */
+/* The cache has its own test; here only when the writer asks for what. */
+static int64_t since = -1; static int written;
+size_t cache_step(int64_t now, int64_t age) {
+  int64_t s = __atomic_load_n(&since, __ATOMIC_ACQUIRE);
+  if (s < 0) return 0;
+  if (age != INT64_MIN && now - s < age) return 65536;
+  __atomic_store_n(&since, -1, __ATOMIC_RELEASE); __atomic_store_n(&written, 1, __ATOMIC_RELEASE);
+  return 0;
+}
+static void change(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); __atomic_store_n(&written, 0, __ATOMIC_RELEASE); __atomic_store_n(&since, (int64_t)t.tv_sec * 1000000000 + t.tv_nsec, __ATOMIC_RELEASE); }
+static int is_written(void) { return __atomic_load_n(&written, __ATOMIC_ACQUIRE); }
 static char last[600];
 void core_log(const char* f, ...) { va_list a; va_start(a, f); vsnprintf(last, sizeof last, f, a); va_end(a); puts(last); }
 static void* work(void* a) {
@@ -30,5 +41,11 @@ int main(void) {
   assert(disk_write(-1, "x", 1) == -1);
   disk_log_flush(); disk_report();
   FILE* f = fopen(GUEST_DIR "/driver.txt", "r"); int n = 0; char l[80]; while (fgets(l, sizeof l, f)) { int a, b, d; assert(sscanf(l, "t%d %d %d", &a, &b, &d) == 3); ++n; } printf("log lines %d of %d\n", n, 8 * 20 * 200); assert(n == 32000);
-  usleep(500000); disk_report(); puts("disk ok");
+  usleep(500000); disk_report();
+  change(); usleep(2000000); assert(!is_written()); /* may still change again */
+  disk_hurry(1); usleep(300000); assert(is_written()); /* the menu opens */
+  change(); usleep(300000); assert(is_written()); /* and as long as it is open */
+  disk_hurry(0); usleep(200000); /* a step may be on its way */ change(); usleep(1000000); assert(!is_written());
+  disk_finish(5); assert(is_written());
+  puts("disk ok");
 }

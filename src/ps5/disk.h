@@ -17,5 +17,6 @@ void disk_log(int which, const char* text, size_t n);
 int disk_log_later(void);               /* is there a thread that writes the logs? */
 void disk_log_try(int which);           /* writes one now, unless a lock is taken: for the crash handler */
 void disk_finish(int seconds);          /* at the end: until the files are written, or so long */
+void disk_hurry(int on);                /* the app may be ended any moment: nothing waits any more */
 void disk_log_flush(void);              /* writes it now */
 void disk_report(void);                 /* numbers since the last report, and a call that hangs */
