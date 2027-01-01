@@ -175,6 +175,7 @@ int main(void) {
   settings_restore();
   settings_start();
   core_counts_start();
+  core_latency();
   disk_start();
   if (g_debug) core_watch_start();
   char* argv[MAX_LINES + 2] = {GUEST_DIR "/client/rs2client"};
