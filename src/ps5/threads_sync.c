@@ -273,7 +273,7 @@ int ps5_sem_getvalue(struct linux_sem* s, int* value) { *value = (int)LOAD(&s->v
 static struct bucket { uint32_t lock; struct queue q; } __attribute__((aligned(64))) g_futex[BUCKETS];
 static struct bucket* bucket(const void* word) { return &g_futex[((uintptr_t)word >> 2) * 0x9e3779b97f4a7c15ull >> 56]; }
 
-int futex_wait(uint32_t* word, uint32_t value, uint32_t bits, int64_t ns) {
+int guest_futex_wait(uint32_t* word, uint32_t value, uint32_t bits, int64_t ns) {
   if (!bits) return -LINUX_EINVAL;
   struct waiter w = {.bits = bits, .word = word};
   struct bucket* b = bucket(word);
@@ -294,7 +294,7 @@ int futex_wait(uint32_t* word, uint32_t value, uint32_t bits, int64_t ns) {
   unlock(&b->lock);
   return -r;
 }
-int futex_wake(uint32_t* word, int count, uint32_t bits) {
+int guest_futex_wake(uint32_t* word, int count, uint32_t bits) {
   if (!bits) return -LINUX_EINVAL;
   struct bucket* b = bucket(word);
   int n = 0;

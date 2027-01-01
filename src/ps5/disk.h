@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* Writing to the console's drive. The client never asks for its caches to be written out. What it wrote then piles up
- * in the system until every write of the app stands still for many seconds, so a thread writes it out all the time. */
+/* Access to the console's drive: measured, and logs that a thread of their own writes, so that drawing never waits. */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

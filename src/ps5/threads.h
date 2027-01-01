@@ -61,5 +61,5 @@ int64_t clock_until(int linux_clock, const struct linux_timespec* at);
 void low_lock(uint32_t* l);
 void low_unlock(uint32_t* l);
 /* 0 / number woken, or -LINUX_E... ns < 0: no limit. */
-int futex_wait(uint32_t* word, uint32_t value, uint32_t bits, int64_t ns);
-int futex_wake(uint32_t* word, int count, uint32_t bits);
+int guest_futex_wait(uint32_t* word, uint32_t value, uint32_t bits, int64_t ns);
+int guest_futex_wake(uint32_t* word, int count, uint32_t bits);

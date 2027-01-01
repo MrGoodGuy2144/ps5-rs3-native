@@ -14,11 +14,8 @@ enum { MOST = 4096, PAUSE_US = 200000, ROOM = 256 << 10, SLOW_MS = 250 };
 enum { WRITE, READ, SYNC, KINDS };
 static const char* const kind_name[KINDS] = {"write", "read", "flush"};
 static uint8_t g_file[MOST];
-static uint32_t g_dirty[MOST]; /* bytes since the last flush, about */
 static struct { uint64_t calls, bytes, ns, longest; } g_sum[KINDS];
 static struct { int64_t since; int fd; } g_now[KINDS]; /* one of the calls running now */
-/* Writers go one after the other: many at once made the system's own file access stand still as well. */
-static pthread_mutex_t g_writing = PTHREAD_MUTEX_INITIALIZER;
 
 static int64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec; }
 static int is_file(int fd) { return (unsigned)fd < MOST && __atomic_load_n(&g_file[fd], __ATOMIC_ACQUIRE); }
@@ -40,15 +37,12 @@ static void end(int kind, int fd, int64_t from, int64_t bytes) {
   errno = saved;
 }
 
-void disk_opened(int fd) { if ((unsigned)fd < MOST) { __atomic_store_n(&g_dirty[fd], 0, __ATOMIC_RELAXED); __atomic_store_n(&g_file[fd], 1, __ATOMIC_RELEASE); } }
-void disk_closed(int fd) { if ((unsigned)fd < MOST) { __atomic_store_n(&g_file[fd], 0, __ATOMIC_RELEASE); __atomic_store_n(&g_dirty[fd], 0, __ATOMIC_RELAXED); } }
+void disk_opened(int fd) { if ((unsigned)fd < MOST) { __atomic_store_n(&g_file[fd], 1, __ATOMIC_RELEASE); } }
+void disk_closed(int fd) { if ((unsigned)fd < MOST) { __atomic_store_n(&g_file[fd], 0, __ATOMIC_RELEASE); } }
 int64_t disk_write(int fd, const void* p, size_t n) {
   if (!is_file(fd)) return write(fd, p, n);
-  pthread_mutex_lock(&g_writing);
   int64_t t = begin(WRITE, fd), r = write(fd, p, n);
   end(WRITE, fd, t, r);
-  pthread_mutex_unlock(&g_writing);
-  if (r > 0) __atomic_add_fetch(&g_dirty[fd], (uint32_t)r, __ATOMIC_RELEASE);
   return r;
 }
 int64_t disk_read(int fd, void* p, size_t n) {
@@ -58,7 +52,6 @@ int64_t disk_read(int fd, void* p, size_t n) {
   return r;
 }
 int disk_sync(int fd) {
-  if (is_file(fd)) __atomic_store_n(&g_dirty[fd], 0, __ATOMIC_RELEASE);
   int64_t t = begin(SYNC, fd);
   int r = fsync(fd);
   end(SYNC, fd, t, 0);
@@ -95,11 +88,11 @@ static void log_flush(int i) {
 }
 void disk_log_flush(void) { for (int i = 0; i < DISK_LOGS; ++i) log_flush(i); }
 
-/* ---- writing out ---- */
+/* ---- the thread that writes them ---- */
 #ifndef __linux__
 int scePthreadSetprio(pthread_t thread, int priority); /* 256 is the highest, 700 normal */
 #endif
-static void* flusher(void* unused) {
+static void* writer(void* unused) {
   (void)unused;
 #ifndef __linux__
   scePthreadSetprio(pthread_self(), 500);
@@ -107,13 +100,12 @@ static void* flusher(void* unused) {
   for (;;) {
     usleep(PAUSE_US);
     disk_log_flush();
-    for (int fd = 0; fd < MOST; ++fd) if (__atomic_load_n(&g_dirty[fd], __ATOMIC_ACQUIRE) && is_file(fd)) disk_sync(fd); /* closed meanwhile: an error, no harm */
   }
   return NULL;
 }
 void disk_start(void) {
   pthread_t t;
-  int e = pthread_create(&t, NULL, flusher, NULL);
+  int e = pthread_create(&t, NULL, writer, NULL);
   if (e) core_log("drive: no thread for writing out (error %d)", e); else pthread_detach(t);
 }
 

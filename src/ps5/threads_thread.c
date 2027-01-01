@@ -327,12 +327,12 @@ static long futex(uint32_t* word, int op, uint32_t value, const struct linux_tim
     case LINUX_FUTEX_WAIT:
       if (t && (t->tv_sec < 0 || t->tv_nsec < 0 || t->tv_nsec >= 1000000000)) return -LINUX_EINVAL;
       if (t) ns = t->tv_sec > 1000000000 ? INT64_MAX / 4 : t->tv_sec * 1000000000 + t->tv_nsec; /* a duration */
-      return futex_wait(word, value, ~0u, ns);
+      return guest_futex_wait(word, value, ~0u, ns);
     case LINUX_FUTEX_WAIT_BITSET: /* a point in time */
       if (t && (ns = clock_until(clock, t)) < 0) return -LINUX_EINVAL;
-      return futex_wait(word, value, bits, ns);
-    case LINUX_FUTEX_WAKE: return futex_wake(word, (int)value, ~0u);
-    case LINUX_FUTEX_WAKE_BITSET: return futex_wake(word, (int)value, bits);
+      return guest_futex_wait(word, value, bits, ns);
+    case LINUX_FUTEX_WAKE: return guest_futex_wake(word, (int)value, ~0u);
+    case LINUX_FUTEX_WAKE_BITSET: return guest_futex_wake(word, (int)value, bits);
   }
   CORE_LOG_ONCE("futex operation %d refused", op);
   return -LINUX_ENOSYS;

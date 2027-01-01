@@ -22,6 +22,7 @@ driver:
 app: check driver
 	nice -n 19 bash tools/build.sh Folder
 	bash scripts/check-elf-ps5.sh
+	bash scripts/check-names.sh build/obj $(GL_SDK)/sdk/lib/*.a
 check:
 	python3 -I scripts/check-fragments.py --status
 test: check
