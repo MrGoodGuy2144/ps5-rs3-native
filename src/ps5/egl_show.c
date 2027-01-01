@@ -158,12 +158,14 @@ static void count_frame(EGLDisplay d, double drawn, double shown) {
   static double start, last, longest, waited;
   static int frames;
   if (!core_debug()) return;
-  if (!start) start = last = shown;
+  if (!start) { start = last = shown; egl_host_times(0); }
+  __atomic_store_n(&core_draw_thread, guest_self(), __ATOMIC_RELEASE);
   if (shown - last > longest) longest = shown - last;
   last = shown;
   waited += shown - drawn;
   if (++frames && shown - start >= 10000) {
     core_log("frames: %.1f per second, longest %.1f ms, showing takes %.2f ms, screen at %d Hz", frames * 1e3 / (shown - start), longest, waited / frames, egl_host_hz(d));
+    egl_host_times(frames);
     egl_host_memory();
     start = shown;
     longest = waited = 0;

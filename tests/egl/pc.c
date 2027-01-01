@@ -20,6 +20,8 @@ int egl_host_hz(EGLDisplay d) { (void)d; return pc_hz; }
 /* The PC's libEGL invents functions for unknown names. */
 int egl_host_has_gl(const char* name) { return !strstr(name, "NoSuch"); }
 void egl_host_memory(void) {}
+void egl_host_times(int frames) { (void)frames; }
+struct guest_thread* core_draw_thread;
 void egl_host_settings(void) {}
 void egl_host_save_shader(unsigned program, unsigned type, const char* text, size_t size) { (void)program; (void)type; (void)text; (void)size; }
 

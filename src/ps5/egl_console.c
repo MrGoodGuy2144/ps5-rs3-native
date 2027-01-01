@@ -67,6 +67,21 @@ void egl_host_save_shader(unsigned program, unsigned type, const char* text, siz
   if (write(f, text, size) != (ssize_t)size) CORE_LOG_ONCE("a shader could not be saved");
   close(f);
 }
+/* As in ps5_fast.h of the driver. */
+enum { SECTIONS = 12 };
+struct ps5_opengl_times { uint64_t cycles[SECTIONS], calls[SECTIONS], reused_state, full_state; };
+void ps5_opengl_times(struct ps5_opengl_times* out, int on);
+uint64_t sceKernelGetTscFrequency(void);
+void egl_host_times(int frames) {
+  static const char* const name[SECTIONS] = {"draw call", "lock", "descriptors", "checks", "bindings", "state", "commands", "submit", "retire", "CPU access", "upload", "new resource"};
+  struct ps5_opengl_times t;
+  char b[700];
+  int n = 0;
+  ps5_opengl_times(&t, 1);
+  if (!frames) return;
+  for (int i = 0; i < SECTIONS; ++i) n += snprintf(b + n, sizeof b - (size_t)n, "%s%s %.0fx %.2f ms", i ? ", " : "", name[i], (double)t.calls[i] / frames, (double)t.cycles[i] * 1e3 / (double)sceKernelGetTscFrequency() / frames);
+  core_log("driver, per frame: %s; state reused %.0f, new %.0f", b, (double)t.reused_state / frames, (double)t.full_state / frames);
+}
 void egl_host_memory(void) {
   size_t ours, driver, all;
   core_direct_numbers(&ours, &driver, &all);

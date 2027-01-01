@@ -18,6 +18,7 @@ enum { MOST = 256, DEPTH = 28, WORDS = 1200 };
 static struct guest_thread* g_watched[MOST];
 static pthread_mutex_t g_list = PTHREAD_MUTEX_INITIALIZER;
 static struct { uint64_t rip, rsp, at[DEPTH]; int n; uint32_t ready; } g_note;
+struct guest_thread* core_draw_thread;
 unsigned core_frames; /* counted by egl_show.c */
 extern const char __rs3n_text_start[] __attribute__((weak)), __eh_frame_hdr_start[] __attribute__((weak));
 
@@ -86,6 +87,61 @@ static void report(void) {
 #ifndef __linux__
 int scePthreadSetprio(pthread_t thread, int priority); /* 256 is the highest, 700 normal */
 #endif
+/* ---- profile: with RS3N_PROFILE=1, where the drawing and the main thread are, 100 times a second each. One line per
+ * sample in profile.txt: d or m, then the place and its callers; a = app, r = the client, others as they are.
+ * tools/console/profile.py turns it into a table. */
+static struct { uint64_t at[14]; int n; uint32_t ready; } g_sample;
+static void on_sample(int sig, siginfo_t* si, void* context) {
+  (void)sig; (void)si;
+  int saved = errno, n = 0;
+  slx_crash_regs r;
+  uint64_t v, next;
+  slx_decode_ps5_ucontext(context, &r);
+  g_sample.at[n++] = r.rip;
+  if (!is_own(r.rip) && !image_from_addr((void*)r.rip) && core_read_word(r.rsp, &v)) g_sample.at[n++] = v; /* a system call */
+  for (uint64_t f = r.rbp; n < 14 && is_own(g_sample.at[n - 1]) && !(f & 7) && f > r.rsp && f - r.rsp < (8u << 20); f = next) {
+    if (!core_read_word(f, &next) || !core_read_word(f + 8, &v)) break;
+    g_sample.at[n++] = v;
+    if (next <= f) break;
+  }
+  g_sample.n = n;
+  __atomic_store_n(&g_sample.ready, 1, __ATOMIC_RELEASE);
+  errno = saved;
+}
+static void sample(struct guest_thread* t, char kind) {
+  char b[400];
+  int e = 1, n = 0;
+  pthread_mutex_lock(&g_list);
+  g_sample.ready = 0;
+  for (int i = 0; i < MOST; ++i) if (t && g_watched[i] == t) { e = pthread_kill((pthread_t)t->host_thread, SIGPROF); break; }
+  for (int k = 0; !e && k < 400 && !__atomic_load_n(&g_sample.ready, __ATOMIC_ACQUIRE); ++k) usleep(50);
+  if (!e && __atomic_load_n(&g_sample.ready, __ATOMIC_ACQUIRE)) {
+    b[n++] = kind;
+    for (int i = 0; i < g_sample.n; ++i) {
+      uint64_t a = g_sample.at[i];
+      const image* im = image_from_addr((void*)a);
+      n += im == &g_images[0] ? snprintf(b + n, 24, " r%lx", (unsigned long)(a - (uint64_t)im->base)) : is_own(a) ? snprintf(b + n, 24, " a%lx", (unsigned long)(a - (uint64_t)__rs3n_text_start)) : snprintf(b + n, 24, " %lx", (unsigned long)a);
+    }
+    b[n++] = '\n';
+    disk_log(DISK_PROFILE, b, (size_t)n);
+  }
+  pthread_mutex_unlock(&g_list);
+}
+static void* profile(void* unused) {
+  (void)unused;
+#ifndef __linux__
+  scePthreadSetprio(pthread_self(), 300);
+#endif
+  for (;;) {
+    struct guest_thread *draw = __atomic_load_n(&core_draw_thread, __ATOMIC_ACQUIRE), *first = NULL;
+    usleep(5000);
+    sample(draw, 'd');
+    usleep(5000);
+    for (int i = 0; i < MOST && !first; ++i) { struct guest_thread* t = g_watched[i]; if (t && t->number == 1) first = t; }
+    if (first != draw) sample(first, 'm');
+  }
+  return NULL;
+}
 static void* watch(void* unused) {
   unsigned before = 0, seconds = 0, reports = 0;
   (void)unused;
@@ -113,4 +169,9 @@ void core_watch_start(void) {
   a.sa_flags = SA_SIGINFO | SA_RESTART | SA_ONSTACK;
   if (sigaction(SIGINFO, &a, NULL)) core_log("no stall reports (error %d)", errno);
   else if (!pthread_create(&t, NULL, watch, NULL)) pthread_detach(t);
+  const char* wish = core_getenv("RS3N_PROFILE");
+  if (!wish || *wish != '1') return;
+  a.sa_sigaction = on_sample;
+  if (sigaction(SIGPROF, &a, NULL)) core_log("no profile (error %d)", errno);
+  else if (!pthread_create(&t, NULL, profile, NULL)) pthread_detach(t);
 }

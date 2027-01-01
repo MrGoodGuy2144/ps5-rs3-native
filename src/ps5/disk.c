@@ -64,7 +64,8 @@ int disk_sync(int fd) {
 /* ---- logs that are written later ---- */
 static struct { const char *name, *before; pthread_mutex_t adding, writing; char text[2][ROOM]; size_t used, lost, size; int half, fd; } g_log[DISK_LOGS] = {
   {.name = GUEST_DIR "/driver.txt", .before = GUEST_DIR "/driver-before.txt", .adding = PTHREAD_MUTEX_INITIALIZER, .writing = PTHREAD_MUTEX_INITIALIZER, .fd = -1},
-  {.adding = PTHREAD_MUTEX_INITIALIZER, .writing = PTHREAD_MUTEX_INITIALIZER, .fd = -1}};
+  {.adding = PTHREAD_MUTEX_INITIALIZER, .writing = PTHREAD_MUTEX_INITIALIZER, .fd = -1},
+  {.name = GUEST_DIR "/profile.txt", .before = GUEST_DIR "/profile-before.txt", .adding = PTHREAD_MUTEX_INITIALIZER, .writing = PTHREAD_MUTEX_INITIALIZER, .fd = -1}};
 void disk_log(int i, const char* text, size_t n) {
   pthread_mutex_lock(&g_log[i].adding);
   if (g_log[i].used + n > ROOM) g_log[i].lost += n;
