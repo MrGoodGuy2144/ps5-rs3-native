@@ -6,6 +6,7 @@
 #include <sys/time.h>
 #include <stdio.h>
 #include <unistd.h>
+#include "disk.h"
 #include "files.h"
 #include "files_internal.h"
 #include "net.h"
@@ -82,6 +83,7 @@ static int do_open(const char* path, int flags, unsigned mode) {
     if (e == EMLINK && (flags & LINUX_O_NOFOLLOW)) g_errno = LINUX_ELOOP;
     return -1;
   }
+  disk_opened(fd);
   return fd;
 }
 int ps5_open64(const char* path, int flags, ...) {
@@ -104,6 +106,7 @@ int ps5___open64_2(const char* path, int flags) {
 }
 int ps5_close(int fd) {
   net_log_close(fd);
+  disk_closed(fd);
   if ((unsigned)fd < MAX_FD) { __atomic_store_n(&device[fd], DEV_NONE, __ATOMIC_RELEASE); close_on_exec[fd] = 0; }
   return (int)guest_result(close(fd));
 }
@@ -114,7 +117,7 @@ int64_t ps5_read(int fd, void* p, size_t n) {
   if (n > MAX_IO) n = MAX_IO;
   switch (device_of(fd)) {
     case DEV_NONE: {
-      int64_t r = guest_result(read(fd, p, n));
+      int64_t r = guest_result(disk_read(fd, p, n));
       net_log_data(fd, 0, r, r < 0 ? g_errno : 0);
       return r;
     }
@@ -131,7 +134,7 @@ int64_t ps5_write(int fd, const void* p, size_t n) {
   if (files_output >= 0 && (fd == 1 || fd == 2)) fd = files_output;
   if (n > MAX_IO) n = MAX_IO;
   if (device_of(fd)) return (int64_t)n;
-  int64_t r = guest_result(write(fd, p, n));
+  int64_t r = guest_result(disk_write(fd, p, n));
   net_log_data(fd, 1, r, r < 0 ? g_errno : 0);
   return r;
 }
@@ -139,7 +142,7 @@ int64_t ps5_lseek64(int fd, int64_t off, int whence) { return device_of(fd) ? 0 
 int64_t ps5_lseek(int fd, int64_t off, int whence) { return ps5_lseek64(fd, off, whence); }
 int ps5_fsync(int fd) {
   if (device_of(fd)) { g_errno = LINUX_EINVAL; return -1; }
-  return (int)guest_result(fsync(fd));
+  return (int)guest_result(disk_sync(fd));
 }
 int ps5_ftruncate64(int fd, int64_t n) {
   if (device_of(fd)) { g_errno = LINUX_EINVAL; return -1; }

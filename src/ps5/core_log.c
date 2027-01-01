@@ -34,8 +34,8 @@ static void line(int sync, const char* fmt, va_list ap) {
   if (n > (int)sizeof b - 3) n = (int)sizeof b - 3;
   b[n++] = '\n';
   b[n] = 0;
+  sceKernelDebugOutText(0, b); /* first: the drive may stand still */
   if (g_file >= 0 && write(g_file, b, (size_t)n) == n && sync) fsync(g_file);
-  sceKernelDebugOutText(0, b);
 }
 void core_log(const char* fmt, ...) { va_list ap; va_start(ap, fmt); line(0, fmt, ap); va_end(ap); }
 void core_log_sync(const char* fmt, ...) { va_list ap; va_start(ap, fmt); line(1, fmt, ap); va_end(ap); }

@@ -8,6 +8,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "core_internal.h"
+#include "disk.h"
 #include "crash_regs.h"
 #include "loader.h"
 #include "net.h"
@@ -56,7 +57,7 @@ static int put_place(char* b, size_t room, uint64_t a) {
             : is_own(a) ? snprintf(b, room, " app+%#lx", (unsigned long)(a - (uint64_t)__rs3n_text_start)) : snprintf(b, room, " %#lx", (unsigned long)a);
 }
 static void report(void) {
-  core_log_sync("==== no picture for a while; what the threads are doing:");
+  core_log("==== no picture for a while; what the threads are doing:");
   for (int i = 0; i < MOST; ++i) {
     char b[1000];
     pthread_mutex_lock(&g_list);
@@ -79,7 +80,7 @@ static void report(void) {
     if (!ready) usleep(50000); /* a late answer must not land in the next note */
   }
   net_log_all();
-  core_log_sync("==== end");
+  core_log("==== end");
 }
 
 #ifndef __linux__
@@ -94,6 +95,7 @@ static void* watch(void* unused) {
   for (;;) {
     sleep(10);
     seconds += 10;
+    disk_report();
     unsigned now = __atomic_load_n(&core_frames, __ATOMIC_RELAXED);
     if (now - before < 10) {
       core_log("status after %u s: %u pictures in all, %u in the last 10 s", seconds, now, now - before);

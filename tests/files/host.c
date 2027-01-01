@@ -162,3 +162,13 @@ int bsd_getdents(int fd, char* buf, size_t n) {
 /* src/ps5/net_log.c */
 void net_log_close(int fd) { (void)fd; }
 void net_log_data(int fd, int sending, int64_t n, int error) { (void)fd; (void)sending; (void)n; (void)error; }
+
+/* ---- disk.c: has its own test ---- */
+long bsd_write(int, const void*, size_t);
+long bsd_read(int, void*, size_t);
+int bsd_fsync(int);
+void disk_opened(int fd) { (void)fd; }
+void disk_closed(int fd) { (void)fd; }
+int64_t disk_write(int fd, const void* p, size_t n) { return bsd_write(fd, p, n); }
+int64_t disk_read(int fd, void* p, size_t n) { return bsd_read(fd, p, n); }
+int disk_sync(int fd) { return bsd_fsync(fd); }

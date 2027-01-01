@@ -13,6 +13,7 @@
 #include <ps5_opengl_display_modes.h>
 #include "core.h"
 #include "core_internal.h"
+#include "disk.h"
 #include "egl_local.h"
 #include "sce.h"
 
@@ -106,20 +107,7 @@ int32_t gldrv_sceKernelReleaseDirectMemory(int64_t start, size_t size) {
 }
 
 /* ---- what the driver prints: its own file, a fresh one after 2 MB, so that the last lines are always there ---- */
-static pthread_mutex_t g_print_lock = PTHREAD_MUTEX_INITIALIZER;
-static int g_print = -1;
-static void print(const char* text, size_t n) {
-  static size_t size;
-  pthread_mutex_lock(&g_print_lock);
-  if (g_print < 0 || size > (size_t)2 << 20) {
-    if (g_print >= 0) close(g_print);
-    rename(GUEST_DIR "/driver.txt", GUEST_DIR "/driver-before.txt");
-    g_print = open(GUEST_DIR "/driver.txt", O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    size = 0;
-  }
-  if (g_print >= 0 && write(g_print, text, n) > 0) size += n;
-  pthread_mutex_unlock(&g_print_lock);
-}
+static void print(const char* text, size_t n) { disk_log(DISK_DRIVER_LOG, text, n); }
 static int print_list(const char* format, va_list args) {
   char text[2048];
   int n = vsnprintf(text, sizeof text, format, args);
@@ -133,7 +121,7 @@ int gldrv_fprintf(FILE* f, const char* format, ...) { va_list a; va_start(a, for
 int gldrv_puts(const char* s) { print(s, strlen(s)); print("\n", 1); return 1; }
 int gldrv_fputs(const char* s, FILE* f) { if (f != stdout && f != stderr) return fputs(s, f); print(s, strlen(s)); return 1; }
 int gldrv_putchar(int c) { char b = (char)c; print(&b, 1); return c; }
-int gldrv_fflush(FILE* f) { return !f || f == stdout || f == stderr ? 0 : fflush(f); }
+int gldrv_fflush(FILE* f) { return !f || f == stdout || f == stderr ? 0 : fflush(f); } /* written within 0.2 s anyway */
 
 /* ---- settings: from env.txt; only names that belong to the driver ---- */
 char* gldrv_getenv(const char* name) {
@@ -150,7 +138,7 @@ char* gldrv_getenv(const char* name) {
 
 /* ---- the end of the program: the driver gives up when the graphics chip does not answer ---- */
 static _Noreturn void give_up(const char* what, int status) {
-  if (g_print >= 0) fsync(g_print);
+  disk_log_flush();
   core_notify("The graphics driver stopped. Details: /data/rs3-native/driver.txt");
   core_die("the graphics driver gave up: %s(%d); the reason is at the end of driver.txt", what, status);
 }

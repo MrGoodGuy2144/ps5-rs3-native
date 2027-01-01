@@ -60,6 +60,12 @@ console() {
 sdl() { bash "$root/tests/sdl/run.sh"; }
 # The EGL area, also with one of the console programs.
 egl() { bash "$root/tests/egl/run.sh"; }
+# Writing files behind the program's back, under the thread checker.
+disk() {
+  local o=$root/build/tests/disk; rm -rf "$o"; mkdir -p "$o/disk-data"; cp "$root"/src/ps5/disk.[ch] "$o/" # a copy, so that it finds the test's core.h
+  cd "$o" && gcc -O1 -g -fsanitize=thread -I. -I"$root/tests/disk/fake" -o t_disk "$root/tests/disk/t_disk.c" disk.c -lpthread || { echo "FAIL disk (compile)"; return; }
+  nice -n 15 timeout 60 ./t_disk >out.txt 2>&1 && ! grep -q WARNING out.txt && echo "ok   disk" || echo "FAIL disk (see $o/out.txt)"
+}
 # The files area against glibc (tests/files). With SQLITE_DIR=<unpacked amalgamation> also under the real SQLite.
 files() {
   cd "$root"; nice -n 15 bash tests/files/build.sh || { echo "FAIL files (compile)"; return; }
@@ -69,7 +75,7 @@ files() {
 }
 fragments() { python3 -I "$root/scripts/check-fragments.py" && echo "ok   fragments (every import exactly once)" || echo "FAIL fragments"; }
 export -f one refuse ps5; export L O root
-{ fragments & files & { console; sdl & egl & wait; } & unit & openssl & slot & decoder & for t in \
+{ fragments & files & disk & { console; sdl & egl & wait; } & unit & openssl & slot & decoder & for t in \
     "refuse unlisted_import 'without an implementation was called: getppid'" \
     "refuse tls_initialised 'TLS has .* initialised bytes'" \
     "refuse fs0_unknown 'is used by an unknown instruction'" \

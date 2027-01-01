@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include "core_internal.h"
+#include "disk.h"
 #include "sce.h"
 
 #define MAX_LINES 512
@@ -169,6 +170,7 @@ int main(void) {
     core_log_sync("now the client");
   }
 
+  disk_start();
   if (g_debug) core_watch_start();
   char* argv[MAX_LINES + 2] = {GUEST_DIR "/client/rs2client"};
   lines = read_lines(GUEST_DIR "/args.txt", 1, &nargs);
