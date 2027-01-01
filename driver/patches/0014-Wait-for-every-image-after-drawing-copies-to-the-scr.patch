@@ -1,0 +1,50 @@
+From 5f77d8abb8378fed113c0d0c34a3c3ae2c697762 Mon Sep 17 00:00:00 2001
+From: MrGoodGuy2144 <58582841+MrGoodGuy2144@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 02:09:07 -0500
+Subject: [PATCH] Wait for every image after drawing: copies to the screen no
+ longer overlap the next frame
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gallium/ps5/ps5_screen.c | 11 +++++++----
+ 1 file changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/src/gallium/ps5/ps5_screen.c b/src/gallium/ps5/ps5_screen.c
+index 2c63c7d..510218f 100644
+--- a/src/gallium/ps5/ps5_screen.c
++++ b/src/gallium/ps5/ps5_screen.c
+@@ -8674,8 +8674,8 @@ ps5_blit_gpu_draw(struct ps5_context *context, const struct pipe_blit_info *info
+       context->last_draw_status = -30;
+    static unsigned shown; /* only for the log */
+    if (context->last_draw_status != 0 || shown < 12)
+-      printf("[ps5-gallium] blit-gpu mask=%x format=%u samples=%u/%u status=%d draws=%u size=%dx%d\n",
+-             info->mask, info->src.format, info->src.resource->nr_samples, info->dst.resource->nr_samples, context->last_draw_status, context->draw_calls - draws_before,
++      printf("[ps5-gallium] blit-gpu mask=%x format=%u bind=%x/%x samples=%u/%u status=%d draws=%u size=%dx%d\n",
++             info->mask, info->src.format, info->src.resource->bind, info->dst.resource->bind, info->src.resource->nr_samples, info->dst.resource->nr_samples, context->last_draw_status, context->draw_calls - draws_before,
+              info->dst.box.width, info->dst.box.height);
+    ++shown;
+    return true;
+@@ -11802,7 +11802,10 @@ ps5_draw_vbo_locked(struct pipe_context *base,
+          target_info[i] = surface->texture
+             ? ps5_color_target_info(surface->format)
+             : ps5_color_target_info(PIPE_FORMAT_R8G8B8A8_UNORM);
+-         color_to_texture_barrier |=
++         /* Always with the switch: a blit also samples images that are no textures
++          * for Mesa (renderbuffers). And after a copy to the display image the
++          * next frame must not draw into the source while it is still read. */
++         color_to_texture_barrier |= PS5_FAST(STORAGE) ||
+             (target->base.bind & (PIPE_BIND_RENDER_TARGET |
+                                   PIPE_BIND_SAMPLER_VIEW)) ==
+             (PIPE_BIND_RENDER_TARGET | PIPE_BIND_SAMPLER_VIEW);
+@@ -11877,7 +11880,7 @@ ps5_draw_vbo_locked(struct pipe_context *base,
+       uint32_t depth_view = depth_surface->first_layer |
+          (depth_surface->last_layer << 13);
+ 
+-      depth_to_texture_barrier =
++      depth_to_texture_barrier = PS5_FAST(STORAGE) ||
+          (depth->base.bind & (PIPE_BIND_DEPTH_STENCIL |
+                               PIPE_BIND_SAMPLER_VIEW)) ==
+          (PIPE_BIND_DEPTH_STENCIL | PIPE_BIND_SAMPLER_VIEW);
+-- 
+2.98.0
+

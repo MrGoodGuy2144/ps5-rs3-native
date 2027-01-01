@@ -11,6 +11,7 @@ four objects that are rebuilt with `patches/` and `psbc/`:
 - `0011`: strips and fans join batches, and less work per draw (part of switch 4096).
 - `0012`: a depth copy no longer fails because the image has no stencil part; 4x to 4x depth copies on the GPU; shorter log.
 - `0013`: the wait between drawing into an image and reading it uses a new number each time. It always waited for a 1, which could still be there from the last use: then the next draw read an unfinished image (flickering blocks).
+- `0014`: every draw batch ends with a wait for its images, also for the display image and for images that are no textures (renderbuffers); before, a copy to the screen could overlap the next frame (part of switch 4096).
 - `9001`: off-screen surfaces up to 3840x2160 in every screen mode, because the client's window is one (src/ps5/egl.c).
 
 `make driver` (build.sh) makes `.local/gl-sdk`, and `make app` does it when needed. It needs two things, by default links:
