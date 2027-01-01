@@ -15,11 +15,13 @@ export APP_EXTRA_SOURCES ?= src/loader/image.c src/loader/pageprot.c src/loader/
 export APP_INCLUDE_PATHS ?= src/loader src/ps5 third_party/mimalloc/include $(GL_SDK)/sdk/include
 # The OpenGL driver, built by "make driver" (driver/README.md)
 export APP_OPENGL_SDK ?= $(GL_SDK)
-export APP_ASSETS ?=
-.PHONY: app test pc check driver
+export APP_ASSETS ?= .local/assets
+.PHONY: app test pc check driver assets
+assets: driver
+	bash scripts/assets.sh
 driver:
 	bash driver/build.sh
-app: check driver
+app: check driver assets
 	nice -n 19 bash tools/build.sh Folder
 	bash scripts/check-elf-ps5.sh
 	bash scripts/check-names.sh build/obj $(GL_SDK)/sdk/lib/*.a

@@ -124,5 +124,6 @@ int ps5_tcgetattr(int fd, void* t) { (void)fd; (void)t; guest_set_errno(LINUX_EN
 int ps5_tcsetattr(int fd, int a, const void* t) { (void)fd; (void)a; (void)t; guest_set_errno(LINUX_ENOTTY); return -1; }
 /* There is no system log; only that something was written is noted, not what. */
 void ps5_openlog(const char* id, int option, int facility) { (void)id; (void)option; (void)facility; }
+void ps5_syslog(int priority, const char* fmt, ...) { (void)fmt; CORE_LOG_ONCE("syslog message of priority %d dropped", priority & 7); }
 void ps5_closelog(void) {}
 void ps5___syslog_chk(int priority, int flag, const char* fmt, ...) { (void)flag; (void)fmt; CORE_LOG_ONCE("syslog message of priority %d dropped", priority & 7); }

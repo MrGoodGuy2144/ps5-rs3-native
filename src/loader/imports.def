@@ -175,6 +175,7 @@ PASS(libc, open64)                          // rs2client
 PASS(libc, __open64_2)                      // rs2client
 PASS(libc, opendir)                         // rs2client, libcrypto
 PASS(libc, openlog)                         // libcrypto
+PASS(libc, syslog)                          // libcrypto
 REFUSE(libc, pclose)                        // rs2client
 PASS(libc, perror)                          // libcrypto
 PASS(libc, poll)                            // rs2client

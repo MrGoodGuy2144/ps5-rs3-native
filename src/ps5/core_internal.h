@@ -3,6 +3,7 @@
 #pragma once
 #include "core.h"
 #define GUEST_DIR "/data/rs3-native"
+#define ASSETS "/app0/assets" /* what the app brings along, see scripts/assets.sh */
 
 void core_log_open(int go_on); /* go_on: add to the log of the last run */
 extern int g_note_calls;

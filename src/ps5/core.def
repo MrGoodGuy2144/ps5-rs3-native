@@ -57,6 +57,7 @@ OWN(mprotect)                           // libcrypto
 OWN(mremap)                             // rs2client
 OWN(munmap)                             // rs2client, libcrypto
 OWN(openlog)                            // libcrypto
+OWN(syslog)                             // libcrypto
 OWN(pclose)                             // rs2client
 OWN(popen)                              // rs2client
 OWN(realloc)                            // rs2client, libcrypto

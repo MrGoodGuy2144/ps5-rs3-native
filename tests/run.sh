@@ -27,8 +27,8 @@ refuse() { # name, expected text, extra gcc flags
 unit() { gcc -Wall -Wextra -I"$root/src/loader" -o "$O/pageprot" pageprot_test.c "$root/src/loader/pageprot.c" && "$O/pageprot" && echo "ok   pageprot (unit)" || echo "FAIL pageprot"; }
 # The bundled libcrypto/libssl through our loader (needs the unpacked client).
 openssl() {
-  lib=$root/.local/app/squashfs-root/usr/lib; d=$O/openssl; mkdir -p "$d"
-  [[ -f $lib/libssl.so.1.1 ]] || { echo "skip openssl (no unpacked client)"; return; }
+  lib=$root/.local/openssl/lib; d=$O/openssl; mkdir -p "$d"
+  bash "$root/tooling/openssl/build.sh" >/dev/null || { echo "FAIL openssl (not built)"; return; }
   gcc -O1 -g -fPIC -pie -w -Wl,-z,now -Wl,-z,nopack-relative-relocs,-z,max-page-size=0x4000 -Wl,--allow-shlib-undefined -o "$d/prog" openssl_bundled.c "$lib/libssl.so.1.1" "$lib/libcrypto.so.1.1" -lpthread || { echo "FAIL openssl (compile)"; return; }
   LD_LIBRARY_PATH=$lib timeout 20 "$d/prog" >"$d/ref.out" 2>"$d/ref.err"; r=$?
   timeout 20 "$L" --allow-unlisted --trace "$d" --lib "$lib/libcrypto.so.1.1" --lib "$lib/libssl.so.1.1" "$d/prog" >"$d/ldr.out" 2>"$d/ldr.err"; a=$?

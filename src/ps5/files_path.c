@@ -9,6 +9,7 @@
  *
  * <root> is /data/rs3-native. So a file that the program expects in the system,
  * like /etc/ssl/certs/ca-certificates.crt, is put into <root>/root/etc/ssl/certs.
+ * Only the list of certificate authorities comes with the app, if it is not there.
  * Each path outside <root> is logged once. */
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -110,6 +111,9 @@ const char* files_host_path(const char* guest, char out[1024]) {
   if (n < 0) {
     n = ps5_snprintf(out, 1024, "%s/root%s", root, p);
     if (!ps5_strcmp(p, "/etc/machine-id")) make_machine_id(out);
+    static const char own[] = "/app0/assets/ca-certificates.crt";
+    struct stat have;
+    if (!ps5_strcmp(p, "/etc/ssl/certs/ca-certificates.crt") && stat(out, &have) && !stat(own, &have)) ps5_snprintf(out, 1024, "%s", own);
     log_once(p, out);
   }
   if (n >= 1024) { g_errno = LINUX_ENAMETOOLONG; return NULL; }

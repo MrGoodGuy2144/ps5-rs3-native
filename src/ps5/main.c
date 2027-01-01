@@ -105,7 +105,7 @@ static void write_running(int i, int pass, int fail) {
   close(fd);
 }
 static void run_tests(char** lines, int n, int go_on) {
-  static const char* const ssl[] = {GUEST_DIR "/client/lib/libcrypto.so.1.1", GUEST_DIR "/client/lib/libssl.so.1.1"};
+  static const char* const ssl[] = {ASSETS "/lib/libcrypto.so.1.1", ASSETS "/lib/libssl.so.1.1"};
   static const char* const how_text[] = {"ended", "was stopped", "crashed"};
   int pass = g_pass, fail = g_fail, first = 0;
   char text[200];
@@ -176,6 +176,8 @@ int main(void) {
 
   put(g_env, "HOME=" GUEST_DIR "/home");
   put(g_env, "LANG=C.UTF-8");
+  put(g_env, "PS5GL_FAST=129983"); /* the graphics driver's fast paths; env.txt can change them */
+  put(g_env, "PS5_GLTHREAD=1");
   char** lines = read_lines(GUEST_DIR "/env.txt", 0, &n);
   for (int i = 0; i < n; ++i) put(g_env, lines[i]);
   for (int i = 0; g_env[i]; ++i) if (!strcmp(g_env[i], "RS3N_DEBUG=1")) g_debug = 1;
@@ -213,7 +215,7 @@ int main(void) {
   lines = read_lines(GUEST_DIR "/args.txt", 1, &nargs);
   if (nargs > MAX_LINES) nargs = MAX_LINES;
   for (int i = 0; i < nargs; ++i) argv[i + 1] = lines[i];
-  static const char* const libs[] = {GUEST_DIR "/client/lib/libcrypto.so.1.1", GUEST_DIR "/client/lib/libssl.so.1.1"};
+  static const char* const libs[] = {ASSETS "/lib/libcrypto.so.1.1", ASSETS "/lib/libssl.so.1.1"};
   int status = 0, how = core_program_run(argv[0], nargs + 1, argv, g_env, libs, 2, 0, &status);
   core_log_sync("the client ended (%d) with status %d", how, status);
   if (how != ENDED_NORMAL) {

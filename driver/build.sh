@@ -39,14 +39,16 @@ common=(-std=c11 -O3 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -
   -DHAVE_PTHREAD=1 -DHAVE_STRUCT_TIMESPEC=1 -Wno-unused-parameter -Wno-unused-function -Wno-missing-field-initializers
   -I"$mb/src" -I"$mesa/src" -I"$mesa/include" -I"$mesa/src/gallium/include" -I"$src/src/gallium/ps5" -I"$src/src/platform" -I"$mesa/src/gallium/auxiliary"
   -iquote"$psbc/src" -I"$out/psbc" -I"$psbc/src" $runtime "-DPS5_PATCHES=\"$name\"")
-cc() { PS5_PAYLOAD_SDK=$root/.deps/native/ps5-payload-sdk PS5_CLANG=${PS5_CLANG:-/usr/bin/clang} nice -n 19 sh "$root/tooling/prospero-clang18" "${common[@]}" "${pgo[@]}" "$@"; }
+# The names of this PC's folders do not belong into messages.
+plain=("-fmacro-prefix-map=$base/=" "-fmacro-prefix-map=$src/=" "-fmacro-prefix-map=$root/=")
+cc() { PS5_PAYLOAD_SDK=$root/.deps/native/ps5-payload-sdk PS5_CLANG=${PS5_CLANG:-/usr/bin/clang} nice -n 19 sh "$root/tooling/prospero-clang18" "${common[@]}" "${plain[@]}" "${pgo[@]}" "$@"; }
 # The shader compiler's front, with the flags of toolchain/opengnm-psbc-ps5.mak.
 psbc_cc() { # source object
   local i; local -a dirs=()
   for i in include ../opengnm/include ../Vulkan-Headers/include src src/amd{,/common,/common/nir,/compiler,/vulkan,/vulkan/nir} src/vulkan/{runtime,runtime/bvh,util} \
     src/compiler{,/nir,/spirv} src/gallium/include src/mesa{,/main} src/util cmd/psbc include/mesa; do dirs+=("-I$psbc/$i"); done
   PS5_PAYLOAD_SDK=$root/.deps/native/ps5-payload-sdk PS5_CLANG=${PS5_CLANG:-/usr/bin/clang} nice -n 19 sh "$root/tooling/prospero-clang18" \
-    -std=gnu11 -O2 -fPIC -ffunction-sections -fdata-sections -DNDEBUG -DOPENGNM_PSBC_ORBIS=1 -I"$(dirname "$1")" "${dirs[@]}" -D_GNU_SOURCE -DUTIL_ARCH_LITTLE_ENDIAN=1 -DUTIL_ARCH_BIG_ENDIAN=0 \
+    "${plain[@]}" -std=gnu11 -O2 -fPIC -ffunction-sections -fdata-sections -DNDEBUG -DOPENGNM_PSBC_ORBIS=1 -I"$(dirname "$1")" "${dirs[@]}" -D_GNU_SOURCE -DUTIL_ARCH_LITTLE_ENDIAN=1 -DUTIL_ARCH_BIG_ENDIAN=0 \
     -DHAVE_STRUCT_TIMESPEC=1 -DHAVE_PTHREAD=1 -DHAVE_SYSCONF=1 -DHAVE_FUNC_ATTRIBUTE_PACKED=1 -Dalloca=__builtin_alloca -include strings.h -DBLAKE3_NO_SSE2 \
     -DBLAKE3_NO_SSE41 -DBLAKE3_NO_AVX2 -DBLAKE3_NO_AVX512 -Dstatic_assert=_Static_assert -w -c "$1" -o "$2"
 }
