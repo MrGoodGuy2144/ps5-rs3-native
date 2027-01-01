@@ -49,6 +49,23 @@ int egl_host_has_gl(const char* name) {
   return _mesa_glapi_get_dispatch()[at] != g_nothing[at];
 }
 
+/* The driver has looked for its switches before env.txt was read. */
+void ps5_opengl_read_settings(void);
+void egl_host_settings(void) {
+  ps5_opengl_read_settings();
+  const char *fast = core_getenv("PS5GL_FAST"), *trace = core_getenv("PS5GL_TRACE");
+  if (fast || trace) core_log("EGL: driver switches: fast %.20s, trace %.20s", fast ? fast : "as built", trace ? trace : "off");
+}
+/* One file per shader, in one write. */
+void egl_host_save_shader(unsigned program, unsigned type, const char* text, size_t size) {
+  char p[100];
+  mkdir(GUEST_DIR "/shaders", 0777);
+  snprintf(p, sizeof p, GUEST_DIR "/shaders/%u-%s.glsl", program, type == 0x8B31 ? "vertex" : type == 0x8B30 ? "fragment" : type == 0x8DD9 ? "geometry" : type == 0x91B9 ? "compute" : "tessellation");
+  int f = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  if (f < 0) return;
+  if (write(f, text, size) != (ssize_t)size) CORE_LOG_ONCE("a shader could not be saved");
+  close(f);
+}
 void egl_host_memory(void) {
   size_t ours, driver, all;
   core_direct_numbers(&ours, &driver, &all);

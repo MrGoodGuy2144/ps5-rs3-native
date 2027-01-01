@@ -1,0 +1,246 @@
+From b9eba63882581c4f0af9d0b05f2605718370874c Mon Sep 17 00:00:00 2001
+From: MrGoodGuy2144 <MrGoodGuy2144@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 00:29:07 -0500
+Subject: [PATCH] Report the draw that a GPU which does not finish is working
+ on
+
+---
+ src/gallium/ps5/ps5_screen.c           | 30 ++++++++++++
+ src/platform/ps5_agc_native_runtime.c  | 67 ++++++++++++++++++++++++--
+ src/platform/ps5_agc_runtime_backend.c | 12 +++--
+ src/platform/ps5_fast.h                | 14 ++++++
+ 4 files changed, 117 insertions(+), 6 deletions(-)
+
+diff --git a/src/gallium/ps5/ps5_screen.c b/src/gallium/ps5/ps5_screen.c
+index fbd4cab..ca1ec3a 100644
+--- a/src/gallium/ps5/ps5_screen.c
++++ b/src/gallium/ps5/ps5_screen.c
+@@ -11904,6 +11904,31 @@ ps5_draw_vbo_locked(struct pipe_context *base,
+    if (submitted)
+       *submitted = true;
+    PS5_TIME_NEXT(ps5_time_CHECK, COMMANDS);
++   {
++      const struct pipe_framebuffer_state *fb = &context->framebuffer;
++      struct ps5_draw_note *n = &ps5_next_note;
++#define PS5_NOTE_SERIAL(s) ((s) ? (unsigned)(s)->serial : 0u)
++      n->what = 'd';
++      n->vs = PS5_NOTE_SERIAL(context->vs);
++      n->tcs = PS5_NOTE_SERIAL(context->tcs);
++      n->tes = PS5_NOTE_SERIAL(context->tes);
++      n->gs = PS5_NOTE_SERIAL(context->gs);
++      n->fs = PS5_NOTE_SERIAL(context->fs);
++      n->mode = info->mode;
++      n->count = draws[0].count;
++      n->instances = info->instance_count;
++      n->index_size = info->index_size;
++      n->indirect = indirect != NULL;
++      n->width = fb->width;
++      n->height = fb->height;
++      n->layers = fb->layers;
++      n->samples = fb->samples;
++      n->cbufs = fb->nr_cbufs;
++      n->format = fb->nr_cbufs && fb->cbufs[0].texture ? fb->cbufs[0].format : 0;
++      n->depth_format = fb->zsbuf.texture ? fb->zsbuf.format : 0;
++      n->textures = context->fs && context->fs->nir ? context->fs->nir->info.num_textures : 0;
++      ++n->number;
++   }
+    context->last_draw_status = ps5_agc_gate2_run();
+    if (context->last_draw_status == 0) {
+       for (unsigned i = 0; i < context->framebuffer.nr_cbufs; ++i) {
+@@ -17205,6 +17230,8 @@ ps5_queue_compute(struct ps5_context *context, struct pipe_resource *const *buff
+    }
+    const unsigned slot = ps5_deferred.count++;
+    struct ps5_deferred_slot *pinned = &ps5_deferred.slots[slot];
++   ps5_next_note = (struct ps5_draw_note){.what = 'c', .count = groups[0], .instances = groups[1],
++      .index_size = groups[2], .number = ps5_next_note.number + 1};
+    int status = ps5_agc_compute_queue(base->screen, &context->cs->output, table,
+                                       buffers, buffer_count, groups);
+    if (status) {
+@@ -17643,6 +17670,9 @@ ps5_create_shader_state(struct pipe_screen *screen,
+    shader->stage = stage;
+    shader->nir = templ->ir.nir;
+    shader->serial = ps5_next_shader_serial();
++   if (ps5_trace)
++      printf("[ps5-gallium] shader %u stage %u is \"%.40s\" \"%.40s\"\n", (unsigned)shader->serial, stage,
++             shader->nir->info.name ? shader->nir->info.name : "", shader->nir->info.label ? shader->nir->info.label : "");
+    shader->stream_output = templ->stream_output;
+    if (!ps5_lower_fbfetch(shader)) {
+       ralloc_free(shader->nir);
+diff --git a/src/platform/ps5_agc_native_runtime.c b/src/platform/ps5_agc_native_runtime.c
+index 9f14ab1..105c6a0 100644
+--- a/src/platform/ps5_agc_native_runtime.c
++++ b/src/platform/ps5_agc_native_runtime.c
+@@ -1457,6 +1457,8 @@ static struct runtime_pending_batch {
+ #endif
+ } runtime_pending[PS5_INFLIGHT_BATCH_CAPACITY];
+ static unsigned runtime_pending_head, runtime_pending_batches, runtime_pending_peak;
++static struct ps5_draw_note runtime_notes[PS5_MULTIDRAW_BATCH_CAPACITY];
++static struct ps5_draw_note runtime_pending_notes[PS5_INFLIGHT_BATCH_CAPACITY][PS5_MULTIDRAW_BATCH_CAPACITY];
+ static agc_api_t runtime_batch_api;
+ static unsigned runtime_batch_count;
+ #if defined(PS5_NATIVE_TITLE_RUNTIME) && defined(PS5_DRAW_PROFILE)
+@@ -1723,6 +1725,7 @@ static int runtime_batch_append(const agc_api_t *api,
+          runtime_batch_api.suspend_point != api->suspend_point))
+         return -1;
+     runtime_batch_api = *api;
++    runtime_notes[runtime_batch_count] = ps5_next_note;
+     runtime_batch_entries[runtime_batch_count++] = *entry;
+     return 0; /* Ownership transfers only on success. No GPU work yet. */
+ }
+@@ -1765,7 +1768,7 @@ static unsigned runtime_batch_combine(void)
+     const void *state = NULL; /* set by the last draw of the current group */
+     for (unsigned i = 0; i < runtime_batch_count; ++i) {
+         struct runtime_batch_entry *entry = &runtime_batch_entries[i];
+-        if (!entry->completion_offset ||
++        if (ps5_trace || !entry->completion_offset ||
+             entry->completion_offset >= entry->submit.word_count ||
+             entry->submit.word_count > entry->command_capacity) {
+             leader = NULL;
+@@ -1902,6 +1905,8 @@ int ps5_agc_gate2_batch_submit(void)
+         (runtime_pending_head + runtime_pending_batches) % PS5_INFLIGHT_BATCH_CAPACITY];
+     memcpy(pending->entries, runtime_batch_entries,
+            runtime_batch_count * sizeof(runtime_batch_entries[0]));
++    memcpy(runtime_pending_notes[pending - runtime_pending], runtime_notes,
++           runtime_batch_count * sizeof(runtime_notes[0]));
+     memset(runtime_batch_entries, 0,
+            runtime_batch_count * sizeof(runtime_batch_entries[0]));
+     pending->count = runtime_batch_count;
+@@ -1922,6 +1927,54 @@ int ps5_agc_gate2_batch_submit(void)
+     return 0;
+ }
+ 
++static void runtime_show_note(const struct ps5_draw_note *n, unsigned batch, unsigned index, const char *state)
++{
++    printf("[ps5-hang] batch %u entry %u %s: %c #%u vs %u tcs %u tes %u gs %u fs %u mode %u count %u x%u index %u indirect %u target %ux%ux%u samples %u colors %u format %u depth %u textures %u\n",
++           batch, index, state, n->what ? n->what : '?', n->number, n->vs, n->tcs, n->tes, n->gs, n->fs, n->mode, n->count,
++           n->instances, n->index_size, n->indirect, n->width, n->height, n->layers, n->samples, n->cbufs, n->format, n->depth_format, n->textures);
++}
++
++/* The GPU works in order: the first entry without its marker is the one that
++ * hangs, or with combined draws one of those up to the next marker. */
++static void runtime_report_hang(void)
++{
++    static unsigned reports;
++    unsigned shown = 0;
++    if (reports++ >= 2)
++        return;
++    printf("[ps5-hang] the GPU does not finish: %u batches in flight, trace %u, fast %u\n", runtime_pending_batches, ps5_trace, ps5_fast);
++    for (unsigned b = 0; b < runtime_pending_batches; ++b) {
++        const unsigned slot = (runtime_pending_head + b) % PS5_INFLIGHT_BATCH_CAPACITY;
++        const struct runtime_pending_batch *p = &runtime_pending[slot];
++        unsigned first = p->count;
++        for (unsigned i = 0; i < p->count; ++i) {
++            const struct runtime_batch_entry *e = &p->entries[i];
++            if (!e->submit.word_count)
++                continue;
++            flush_gpu_data((const void *)e->marker, sizeof(*e->marker));
++            if (*e->marker != e->expected) { first = i; break; }
++        }
++        printf("[ps5-hang] batch %u: %u entries, first unfinished %u\n", b, p->count, first);
++        if (shown || first == p->count)
++            continue;
++        shown = 1;
++        for (unsigned i = first > 4 ? first - 4 : 0; i < p->count && i < first + (ps5_trace ? 4 : 40); ++i)
++            runtime_show_note(&runtime_pending_notes[slot][i], b, i, i < first ? "done" : i == first ? "HANGS" : "after");
++        const struct runtime_batch_entry *e = &p->entries[first];
++        const uint32_t *w = e->submit.words;
++        const unsigned words = e->submit.word_count < 2400 ? e->submit.word_count : 2400;
++        for (unsigned i = 0; i < words; i += 16) {
++            char line[200];
++            int n = snprintf(line, sizeof line, "[ps5-hang] w%u", i);
++            for (unsigned k = i; k < i + 16 && k < words; ++k)
++                n += snprintf(line + n, sizeof line - (size_t)n, " %08x", w[k]);
++            printf("%s\n", line);
++        }
++    }
++    printf("[ps5-hang] end of the report\n");
++    fflush(stdout);
++}
++
+ /* A timer closes its batch. The caller owns the optional destination and
+  * may detach it at any time before retirement (delete or reuse). */
+ int ps5_agc_gate2_batch_retire_timestamp(int wait, uint64_t *timestamp)
+@@ -1967,7 +2020,10 @@ int ps5_agc_gate2_batch_retire_timestamp(int wait, uint64_t *timestamp)
+         }
+         if (complete || !wait)
+             break;
+-        waits += runtime_completion_pause(&spin_deadline);
++        const unsigned pause = runtime_completion_pause(&spin_deadline);
++        waits += pause;
++        if (pause && (waits == 2500 || waits == 15000))
++            runtime_report_hang();
+     } while (waits < PS5_RETIREMENT_WAIT_MS);
+ #ifdef PS5_DRAW_PROFILE
+     if (pending->profile)
+@@ -5386,7 +5442,12 @@ int main(void)
+                                sizeof(*completion_marker));
+                 if (*completion_marker == (uint32_t)render_marker)
+                     break;
+-                waits += runtime_completion_pause(&spin_deadline);
++                const unsigned pause = runtime_completion_pause(&spin_deadline);
++                waits += pause;
++                if (pause && waits == 2500) {
++                    printf("[ps5-hang] a draw outside of a batch does not finish\n");
++                    runtime_show_note(&ps5_next_note, 0, 0, "HANGS");
++                }
+             }
+         }
+         status[3] = *completion_marker;
+diff --git a/src/platform/ps5_agc_runtime_backend.c b/src/platform/ps5_agc_runtime_backend.c
+index 47eb26d..7deb81b 100644
+--- a/src/platform/ps5_agc_runtime_backend.c
++++ b/src/platform/ps5_agc_runtime_backend.c
+@@ -183,16 +183,22 @@ ps5_opengl_times(struct ps5_opengl_times *out, int on)
+ #ifndef PS5_PATCHES
+ #define PS5_PATCHES "unknown"
+ #endif
++unsigned ps5_trace;
++struct ps5_draw_note ps5_next_note;
++
+ const char *
+ ps5_opengl_patches(void)
+ {
+    return PS5_PATCHES;
+ }
+ 
+-__attribute__((constructor)) static void
+-ps5_fast_from_environment(void)
++/* Also for programs that have their environment only later: call it before eglInitialize. */
++__attribute__((constructor)) void
++ps5_opengl_read_settings(void)
+ {
+-   const char *text = getenv("PS5GL_FAST");
++   const char *text = getenv("PS5GL_TRACE");
++   ps5_trace = text && text[0] == '1';
++   text = getenv("PS5GL_FAST");
+    if (text)
+       ps5_fast = (unsigned)strtoul(text, NULL, 0) & ~(unsigned)PS5_FAST_CLWB;
+ }
+diff --git a/src/platform/ps5_fast.h b/src/platform/ps5_fast.h
+index 73beb0a..98ee86e 100644
+--- a/src/platform/ps5_fast.h
++++ b/src/platform/ps5_fast.h
+@@ -52,6 +52,20 @@ extern const char *ps5_opengl_patches(void);
+ 
+ #define PS5_FAST(name) (ps5_fast & PS5_FAST_##name)
+ 
++/* What the next queued draw is, for the report about a GPU that does not
++ * finish. PS5GL_TRACE=1 also gives every draw its own submission and completion
++ * marker, so that the report can name the draw that hangs. */
++struct ps5_draw_note {
++    char what;                    /* 'd' draw, 'c' compute */
++    unsigned vs, tcs, tes, gs, fs; /* shader serials, see "create-shader" */
++    unsigned mode, count, instances, index_size, indirect;
++    unsigned width, height, layers, samples, cbufs, format, depth_format;
++    unsigned textures, number;
++};
++extern unsigned ps5_trace;
++extern void ps5_opengl_read_settings(void);
++extern struct ps5_draw_note ps5_next_note;
++
+ /* Writes lines back without waiting. The caller's submission fence, or
+  * ps5_publish_fence(), orders them before anything that follows. */
+ static inline void ps5_publish_lines(const void *data, size_t bytes, int keep)
+-- 
+2.98.0
+

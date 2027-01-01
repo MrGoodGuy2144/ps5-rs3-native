@@ -20,6 +20,8 @@ int egl_host_hz(EGLDisplay d) { (void)d; return pc_hz; }
 /* The PC's libEGL invents functions for unknown names. */
 int egl_host_has_gl(const char* name) { return !strstr(name, "NoSuch"); }
 void egl_host_memory(void) {}
+void egl_host_settings(void) {}
+void egl_host_save_shader(unsigned program, unsigned type, const char* text, size_t size) { (void)program; (void)type; (void)text; (void)size; }
 
 void core_log(const char* f, ...) { if (getenv("SHOW")) { va_list a; va_start(a, f); vfprintf(stderr, f, a); fputc('\n', stderr); va_end(a); } }
 void core_log_sync(const char* f, ...) { if (getenv("SHOW")) { va_list a; va_start(a, f); vfprintf(stderr, f, a); fputc('\n', stderr); va_end(a); } }

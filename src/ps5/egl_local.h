@@ -34,6 +34,8 @@ void egl_host_mode(EGLDisplay d, int width, int height, int hz); /* before the f
 EGLSurface egl_host_screen(EGLDisplay d, EGLConfig c, int width, int height);
 int egl_host_hz(EGLDisplay d);                                  /* what the screen really does, 0: unknown */
 int egl_host_has_gl(const char* name);                          /* 0: the driver knows the name but has no such function */
-void egl_host_memory(void);                                     /* one log line */
+void egl_host_memory(void);
+void egl_host_settings(void); /* before the driver starts */
+void egl_host_save_shader(unsigned program, unsigned type, const char* text, size_t size);                                     /* one log line */
 
 void egl_thread_ends(void); /* lets go of the thread's context; called for every ending thread of the program */

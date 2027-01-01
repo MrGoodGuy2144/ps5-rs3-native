@@ -95,6 +95,7 @@ EGLBoolean ps5_eglInitialize(EGLDisplay d, EGLint* major, EGLint* minor) {
   if (d == EGL_NO_DISPLAY || d != g_display) return fail(EGL_BAD_DISPLAY);
   pthread_mutex_lock(&opening);
   if (!version[0]) {
+    egl_host_settings();
     egl_show_mode(d);
     if (!eglInitialize(d, &version[0], &version[1])) {
       T.error = eglGetError();
@@ -421,6 +422,25 @@ static void APIENTRY debug_callback(GLDEBUGPROC call, const void* user) {
   else CORE_LOG_ONCE("OpenGL: more than 64 different debug callbacks, the last ones are not called");
 }
 
+/* With PS5GL_TRACE=1: the sources of every linked program, in shaders/program-stage.glsl. The driver's report about a
+ * drawing command that hangs names its shaders after the program ("GLSL12"). */
+static void APIENTRY link_program(GLuint program) {
+  GLuint shaders[6];
+  GLsizei n = 0;
+  glGetAttachedShaders(program, 6, &n, shaders);
+  for (GLsizei i = 0; i < n; ++i) {
+    GLint type = 0, size = 0;
+    glGetShaderiv(shaders[i], GL_SHADER_TYPE, &type);
+    glGetShaderiv(shaders[i], GL_SHADER_SOURCE_LENGTH, &size);
+    char* text = size > 1 ? malloc((size_t)size) : NULL;
+    if (!text) continue;
+    glGetShaderSource(shaders[i], size, NULL, text);
+    egl_host_save_shader(program, (unsigned)type, text, (size_t)size - 1);
+    free(text);
+  }
+  glLinkProgram(program);
+}
+
 /* With RS3N_DEBUG=1 the functions get counted stubs, so that crash reports show the last calls. One stub per name. */
 static function counted(const char* name, function f) {
   static struct { const char* name; function stub; } known[900]; /* the loader has 2048 stubs in all */
@@ -445,5 +465,7 @@ function ps5_eglGetProcAddress(const char* name) {
   if (strncmp(name, "gl", 2) || !egl_host_has_gl(name)) return NULL;
   if (!strcmp(name, "glDebugMessageCallback") || !strcmp(name, "glDebugMessageCallbackARB")) return (function)debug_callback;
   function f = (function)eglGetProcAddress(name);
+  const char* trace = core_getenv("PS5GL_TRACE");
+  if (trace && *trace == '1' && !strcmp(name, "glLinkProgram")) f = (function)link_program;
   return f && core_debug() ? counted(name, f) : f;
 }
