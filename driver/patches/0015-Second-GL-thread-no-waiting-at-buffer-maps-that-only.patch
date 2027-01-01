@@ -1,0 +1,302 @@
+From a23ec99f67190cbf8e5480e40a652b88b229c995 Mon Sep 17 00:00:00 2001
+From: MrGoodGuy2144 <58582841+MrGoodGuy2144@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 02:19:30 -0500
+Subject: [PATCH] Second GL thread: no waiting at buffer maps that only write,
+ and at fences
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/egl/ps5_egl.c      |   4 +
+ src/egl/ps5_glthread.h | 258 +++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 262 insertions(+)
+ create mode 100644 src/egl/ps5_glthread.h
+
+diff --git a/src/egl/ps5_egl.c b/src/egl/ps5_egl.c
+index 07ebaed..b2a11fe 100644
+--- a/src/egl/ps5_egl.c
++++ b/src/egl/ps5_egl.c
+@@ -24,6 +24,7 @@
+ #include "util/u_atomic.h"
+ #include "util/u_inlines.h"
+ #include "util/simple_mtx.h"
++#include "ps5_glthread.h"
+ 
+ #define PS5_EGL_CONTEXT_MAGIC UINT32_C(0x50454358)
+ #define PS5_EGL_SURFACE_MAGIC UINT32_C(0x50455346)
+@@ -1136,6 +1137,9 @@ eglCreateContext(EGLDisplay display, EGLConfig config, EGLContext share,
+    const char *threaded = getenv("PS5_GLTHREAD");
+    if (threaded && !strcmp(threaded, "1")) {
+       _mesa_glthread_init(context->st->ctx);
++      const char *waiting = getenv("PS5_GLTHREAD_WAITS"); /* 1: as Mesa does it */
++      if (!waiting || strcmp(waiting, "1"))
++         ps5_gl_thread_hooks(context->st->ctx);
+       printf("[ps5-egl] glthread=%u\n", context->st->ctx->GLThread.enabled);
+    }
+    context->magic = PS5_EGL_CONTEXT_MAGIC;
+diff --git a/src/egl/ps5_glthread.h b/src/egl/ps5_glthread.h
+new file mode 100644
+index 0000000..0c0f3bc
+--- /dev/null
++++ b/src/egl/ps5_glthread.h
+@@ -0,0 +1,258 @@
++// PS5 OpenGL - OpenGL implementation for PlayStation 5.
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++/* Mesa's glthread runs the GL calls on a second thread, but the program waits
++ * for that thread at every glMapBufferRange and glFenceSync. Here these two
++ * answer at once, and the thread does the real call in its place of the order:
++ * - a map that only writes gets memory of its own, copied at glUnmapBuffer;
++ * - a fence gets its object at once, filled in later.
++ * The jobs travel as glDeleteSync calls with an odd "sync": the only queued
++ * call with just a pointer, and real ones are even. */
++
++#ifndef PS5_GLTHREAD_H
++#define PS5_GLTHREAD_H
++
++#pragma clang diagnostic push
++#pragma clang diagnostic ignored "-Wsign-compare"
++#include "main/glthread_marshal.h"
++#pragma clang diagnostic pop
++#include "main/syncobj.h"
++#include "api_exec_decl.h"
++#include "dispatch.h"
++#include "util/os_time.h"
++#include "util/set.h"
++#include "util/u_memory.h"
++
++enum { PS5_GL_MAP_MOST = 4 << 20, PS5_GL_MAPS = 4, PS5_GL_FENCE_READY = 1, PS5_GL_FENCE_QUEUED = 2 };
++
++struct ps5_gl_job {
++   struct gl_sync_object *fence; /* else a map */
++   GLenum target;
++   GLbitfield access;
++   GLintptr offset;
++   GLsizeiptr length;
++   _Alignas(64) uint8_t data[];
++};
++
++/* Maps between glMapBufferRange and glUnmapBuffer of this thread. */
++static _Thread_local struct {
++   struct gl_context *ctx;
++   struct ps5_gl_job *job;
++} ps5_gl_maps[PS5_GL_MAPS];
++static _glptr_UnmapBuffer ps5_gl_queue_unmap;
++
++/* Where the program maps a range and always writes all of it: the address that
++ * such a call returns to. A map that keeps the old contents needs this. */
++static const void *ps5_gl_full_write;
++void ps5_opengl_full_write_call(const void *return_address);
++void
++ps5_opengl_full_write_call(const void *return_address)
++{
++   ps5_gl_full_write = return_address;
++}
++
++/* For the log: maps without and with waiting, fences. */
++uint64_t ps5_gl_thread_counts[3];
++
++static void
++ps5_gl_queue_job(struct gl_context *ctx, struct ps5_gl_job *job)
++{
++   CALL_DeleteSync(ctx->MarshalExec, ((GLsync)((uintptr_t)job | 1)));
++}
++
++/* On the GL thread, or on the program's while that one rests. */
++static void GLAPIENTRY
++ps5_gl_run_job(GLsync sync)
++{
++   if (!((uintptr_t)sync & 1)) {
++      _mesa_DeleteSync(sync);
++      return;
++   }
++   GET_CURRENT_CONTEXT(ctx);
++   struct ps5_gl_job *job = (struct ps5_gl_job *)((uintptr_t)sync - 1);
++   if (job->fence) {
++      struct pipe_fence_handle *fence = NULL;
++      ctx->pipe->flush(ctx->pipe, &fence, 0);
++      simple_mtx_lock(&job->fence->mutex);
++      job->fence->fence = fence; /* with its reference */
++      simple_mtx_unlock(&job->fence->mutex);
++      __atomic_store_n(&job->fence->Name, PS5_GL_FENCE_READY, __ATOMIC_RELEASE);
++      _mesa_unref_sync_object(ctx, job->fence, 1);
++   } else {
++      void *to = CALL_MapBufferRange(ctx->Dispatch.Current, (job->target, job->offset, job->length, job->access));
++      if (to) {
++         memcpy(to, job->data, job->length);
++         CALL_UnmapBuffer(ctx->Dispatch.Current, (job->target));
++      } else {
++         static unsigned shown;
++         if (__atomic_fetch_add(&shown, 1, __ATOMIC_RELAXED) < 8)
++            printf("[ps5-egl] a queued map failed: target=%x access=%x offset=%ld length=%ld\n",
++                   job->target, job->access, (long)job->offset, (long)job->length);
++      }
++   }
++   free(job);
++}
++
++static GLvoid *GLAPIENTRY
++ps5_gl_map_range(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access)
++{
++   GET_CURRENT_CONTEXT(ctx);
++   const void *caller = __builtin_return_address(0);
++   const GLbitfield discards = GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT;
++   unsigned free_slot = PS5_GL_MAPS;
++   for (unsigned i = 0; i < PS5_GL_MAPS; ++i) {
++      if (!ps5_gl_maps[i].job)
++         free_slot = i;
++      else if (ps5_gl_maps[i].ctx == ctx && ps5_gl_maps[i].job->target == target) {
++         free_slot = PS5_GL_MAPS; /* another buffer at a target with an open map */
++         break;
++      }
++   }
++   if (free_slot < PS5_GL_MAPS && offset >= 0 && length > 0 && length <= PS5_GL_MAP_MOST &&
++       (access & GL_MAP_WRITE_BIT) && !(access & ~(GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT | discards)) &&
++       ((access & discards) || caller == ps5_gl_full_write)) {
++      struct ps5_gl_job *job = NULL;
++      if (!posix_memalign((void **)&job, 64, sizeof(*job) + (size_t)length)) {
++         *job = (struct ps5_gl_job){.target = target, .access = access, .offset = offset, .length = length};
++         ps5_gl_maps[free_slot].ctx = ctx;
++         ps5_gl_maps[free_slot].job = job;
++         __atomic_fetch_add(&ps5_gl_thread_counts[0], 1, __ATOMIC_RELAXED);
++         return job->data;
++      }
++   }
++   static unsigned shown;
++   if (__atomic_load_n(&shown, __ATOMIC_RELAXED) < 24 && __atomic_fetch_add(&shown, 1, __ATOMIC_RELAXED) < 24)
++      printf("[ps5-egl] map that waits: target=%x access=%x offset=%ld length=%ld known-call=%d\n",
++             target, access, (long)offset, (long)length, caller == ps5_gl_full_write);
++   __atomic_fetch_add(&ps5_gl_thread_counts[1], 1, __ATOMIC_RELAXED);
++   _mesa_glthread_finish(ctx);
++   return CALL_MapBufferRange(ctx->Dispatch.Current, (target, offset, length, access));
++}
++
++static GLboolean GLAPIENTRY
++ps5_gl_unmap(GLenum target)
++{
++   GET_CURRENT_CONTEXT(ctx);
++   for (unsigned i = 0; i < PS5_GL_MAPS; ++i)
++      if (ps5_gl_maps[i].job && ps5_gl_maps[i].ctx == ctx && ps5_gl_maps[i].job->target == target) {
++         struct ps5_gl_job *job = ps5_gl_maps[i].job;
++         ps5_gl_maps[i].job = NULL;
++         ps5_gl_queue_job(ctx, job);
++         return GL_TRUE;
++      }
++   return ps5_gl_queue_unmap(target);
++}
++
++static GLsync GLAPIENTRY
++ps5_gl_fence(GLenum condition, GLbitfield flags)
++{
++   GET_CURRENT_CONTEXT(ctx);
++   struct gl_sync_object *fence = NULL;
++   struct ps5_gl_job *job = NULL;
++   if (condition == GL_SYNC_GPU_COMMANDS_COMPLETE && !flags &&
++       !posix_memalign((void **)&job, 64, sizeof(*job)))
++      fence = CALLOC_STRUCT(gl_sync_object);
++   if (!fence) {
++      free(job);
++      _mesa_glthread_finish(ctx);
++      return CALL_FenceSync(ctx->Dispatch.Current, (condition, flags));
++   }
++   simple_mtx_init(&fence->mutex, mtx_plain);
++   fence->Name = PS5_GL_FENCE_QUEUED;
++   fence->RefCount = 2; /* the program's and the job's */
++   fence->SyncCondition = condition;
++   simple_mtx_lock(&ctx->Shared->Mutex);
++   _mesa_set_add(ctx->Shared->SyncObjects, fence);
++   simple_mtx_unlock(&ctx->Shared->Mutex);
++   *job = (struct ps5_gl_job){.fence = fence};
++   ps5_gl_queue_job(ctx, job);
++   _mesa_glthread_flush_batch(ctx); /* or nobody would ever start it */
++   __atomic_fetch_add(&ps5_gl_thread_counts[2], 1, __ATOMIC_RELAXED);
++   return (GLsync)fence;
++}
++
++/* False if the fence is still on its way to the GL thread of its context. */
++static bool
++ps5_gl_fence_filled(struct gl_context *ctx, GLsync sync)
++{
++   struct gl_sync_object *fence = _mesa_get_and_ref_sync(ctx, sync, true);
++   if (!fence)
++      return true; /* Mesa reports the error */
++   const bool filled = __atomic_load_n(&fence->Name, __ATOMIC_ACQUIRE) != PS5_GL_FENCE_QUEUED;
++   _mesa_unref_sync_object(ctx, fence, 1);
++   return filled;
++}
++
++/* Mesa takes an unfilled fence for a finished one, so wait until it is filled.
++ * Its batch is on its way already, also when it is another context's. */
++static bool
++ps5_gl_fill_fence(struct gl_context *ctx, GLsync sync, uint64_t timeout)
++{
++   const int64_t start = os_time_get_nano();
++   while (!ps5_gl_fence_filled(ctx, sync)) {
++      if ((uint64_t)(os_time_get_nano() - start) >= timeout)
++         return false;
++      os_time_sleep(50);
++   }
++   return true;
++}
++
++/* The program's side. The driver's fences have a lock of their own, so a
++ * filled one is asked directly, without resting the GL thread. */
++static GLenum GLAPIENTRY
++ps5_gl_wait_fence(GLsync sync, GLbitfield flags, GLuint64 timeout)
++{
++   GET_CURRENT_CONTEXT(ctx);
++   const int64_t start = os_time_get_nano();
++   if (!ps5_gl_fill_fence(ctx, sync, timeout))
++      return GL_TIMEOUT_EXPIRED;
++   if (timeout && timeout != UINT64_MAX) {
++      const uint64_t used = (uint64_t)(os_time_get_nano() - start);
++      timeout = used < timeout ? timeout - used : 0;
++   }
++   return _mesa_ClientWaitSync(sync, flags, timeout);
++}
++
++static void GLAPIENTRY
++ps5_gl_ask_fence(GLsync sync, GLenum what, GLsizei room, GLsizei *length, GLint *values)
++{
++   GET_CURRENT_CONTEXT(ctx);
++   if (what == GL_SYNC_STATUS && room > 0 && !ps5_gl_fence_filled(ctx, sync)) {
++      values[0] = GL_UNSIGNALED;
++      if (length)
++         *length = 1;
++      return;
++   }
++   _mesa_GetSynciv(sync, what, room, length, values);
++}
++
++/* On the GL thread: only a fence of another context can be unfilled here. */
++static void GLAPIENTRY
++ps5_gl_run_server_wait(GLsync sync, GLbitfield flags, GLuint64 timeout)
++{
++   GET_CURRENT_CONTEXT(ctx);
++   ps5_gl_fill_fence(ctx, sync, UINT64_MAX);
++   _mesa_WaitSync(sync, flags, timeout);
++}
++
++/* After _mesa_glthread_init, before the context is used. */
++static void
++ps5_gl_thread_hooks(struct gl_context *ctx)
++{
++   if (!ctx->GLThread.enabled || !ctx->MarshalExec)
++      return;
++   ps5_gl_queue_unmap = GET_UnmapBuffer(ctx->MarshalExec);
++   struct _glapi_table *const direct[] = {ctx->Dispatch.OutsideBeginEnd, ctx->Dispatch.Exec, ctx->Dispatch.Current};
++   for (unsigned i = 0; i < ARRAY_SIZE(direct); ++i)
++      if (direct[i]) {
++         SET_DeleteSync(direct[i], ps5_gl_run_job);
++         SET_WaitSync(direct[i], ps5_gl_run_server_wait);
++      }
++   SET_MapBufferRange(ctx->MarshalExec, ps5_gl_map_range);
++   SET_UnmapBuffer(ctx->MarshalExec, ps5_gl_unmap);
++   SET_FenceSync(ctx->MarshalExec, ps5_gl_fence);
++   SET_ClientWaitSync(ctx->MarshalExec, ps5_gl_wait_fence);
++   SET_GetSynciv(ctx->MarshalExec, ps5_gl_ask_fence);
++}
++
++#endif
+-- 
+2.98.0
+

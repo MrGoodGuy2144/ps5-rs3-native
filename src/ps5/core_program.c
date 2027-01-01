@@ -30,6 +30,26 @@ _Noreturn void core_program_ended(int how, int status) {
 enum { L_AT_NULL, L_AT_PHDR = 3, L_AT_PHENT, L_AT_PHNUM, L_AT_PAGESZ, L_AT_BASE, L_AT_FLAGS, L_AT_ENTRY, L_AT_UID = 11, L_AT_EUID, L_AT_GID, L_AT_EGID,
        L_AT_HWCAP = 16, L_AT_CLKTCK = 17, L_AT_SECURE = 23, L_AT_RANDOM = 25, L_AT_EXECFN = 31 };
 
+/* The client's busiest glMapBufferRange: it always writes all of the range, so that the graphics driver need not wait
+ * for its second thread there (driver/README.md, 0015). Found by its code; NULL: not found, then it waits. */
+const void* core_full_write_call;
+static const void* find_full_write_call(const image* im) {
+  static const uint8_t code[] = {0x4c, 0x89, 0x44, 0x24, 0x18, 0x8b, 0x54, 0x24, 0x10, 0x4c, 0x89, 0xc6, 0x89, 0xef, 0xff, 0xd0}; /* ends with the call */
+  const uint8_t* found = NULL;
+  for (int i = 0; i < im->phnum; ++i) {
+    if (im->phdr[i].p_type != PT_LOAD || !(im->phdr[i].p_flags & PF_X)) continue;
+    const uint8_t *at = im->base + im->phdr[i].p_vaddr, *end = at + im->phdr[i].p_filesz;
+    while ((at = memchr(at, code[0], (size_t)(end - at))) && (size_t)(end - at) >= sizeof code) {
+      if (!memcmp(at, code, sizeof code)) {
+        if (found) return NULL; /* not sure which one */
+        found = at + sizeof code;
+      }
+      ++at;
+    }
+  }
+  return found;
+}
+
 static void* run(void* unused) {
   (void)unused;
   static uint8_t random_bytes[16];
@@ -41,6 +61,7 @@ static void* run(void* unused) {
   image_load(g_job.path);
   for (int i = 0; i < g_job.nlibs; ++i) image_load(g_job.libs[i]);
   for (int i = 0; i < g_nimages; ++i) image_relocate(&g_images[i]);
+  core_full_write_call = find_full_write_call(&g_images[0]);
   for (int i = 0; i < g_nimages; ++i) image_protect(&g_images[i]);
   const image* im = &g_images[0];
   core_random(random_bytes, sizeof random_bytes);

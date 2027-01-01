@@ -42,7 +42,7 @@ psbc_cc "$out/psbc/psbc_compile.c" "$out/psbc_compile.ps5.o"
 cc $candidates -include "$out/id.h" -c -o "$out/ps5_screen.o" "$src/src/gallium/ps5/ps5_screen.c" &
 cc -Dmain=ps5_agc_gate2_run -DAGC_TRIANGLE_SUBMIT=1 -DAGC_RUNTIME_PACKAGES=1 -c -o "$out/ps5_agc_runtime_backend.o" "$src/src/platform/ps5_agc_runtime_backend.c"
 wait $!
-cc $candidates -Wno-unreachable-code-generic-assoc -DPS5_ENABLE_COMPRESSED_FALLBACK_CANDIDATE=1 -DPS5_ENABLE_CORE_CONTEXT_CANDIDATE=1 -I"$mesa/src/mesa" \
+cc $candidates -Wno-unreachable-code-generic-assoc -DPS5_ENABLE_COMPRESSED_FALLBACK_CANDIDATE=1 -DPS5_ENABLE_CORE_CONTEXT_CANDIDATE=1 -I"$mesa/src/mesa" -I"$mb/src/mesa/glapi/glapi/gen" \
   -c -o "$out/ps5_egl.o" "$src/src/egl/ps5_egl.c"
 # One rename list for all archives: memory, output, settings, ending the process, and things an app cannot do.
 renames=()
