@@ -1,0 +1,452 @@
+From 7e06140ce4c061e828514fa5cb05b1e95dca6169 Mon Sep 17 00:00:00 2001
+From: MrGoodGuy2144 <58582841+MrGoodGuy2144@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 03:00:57 -0500
+Subject: [PATCH] The GL thread shows the pictures; no waiting at lasting maps
+ and new vertex arrays
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/egl/ps5_egl.c      | 132 +++++++++++++++++++++------
+ src/egl/ps5_glthread.h | 201 ++++++++++++++++++++++++++++++++++++++++-
+ 2 files changed, 300 insertions(+), 33 deletions(-)
+
+diff --git a/src/egl/ps5_egl.c b/src/egl/ps5_egl.c
+index b40ef60..079e46c 100644
+--- a/src/egl/ps5_egl.c
++++ b/src/egl/ps5_egl.c
+@@ -116,6 +116,7 @@ static const struct ps5_egl_config_desc ps5_configs[] = {
+    { 2, EGL_PBUFFER_BIT, EGL_OPENGL_BIT, EGL_NONE },
+ };
+ #define PS5_EGL_CONFIG_COUNT ((EGLint)(sizeof(ps5_configs) / sizeof(ps5_configs[0])))
++extern bool ps5_opengl_plain_context;
+ static _Thread_local EGLint ps5_last_error = EGL_SUCCESS;
+ static _Thread_local EGLenum ps5_bound_api = EGL_OPENGL_ES_API;
+ static _Thread_local struct ps5_egl_context *ps5_current_context;
+@@ -1135,7 +1136,7 @@ eglCreateContext(EGLDisplay display, EGLConfig config, EGLContext share,
+                                 st_context_invalidate_state);
+    }
+    const char *threaded = getenv("PS5_GLTHREAD");
+-   if (threaded && !strcmp(threaded, "1")) {
++   if (threaded && !strcmp(threaded, "1") && !ps5_opengl_plain_context) {
+       _mesa_glthread_init(context->st->ctx);
+       const char *waiting = getenv("PS5_GLTHREAD_WAITS"); /* 1: as Mesa does it */
+       if (!waiting || strcmp(waiting, "1"))
+@@ -1262,37 +1263,12 @@ ps5_before_swap_flush(void *data)
+ #endif
+ }
+ 
+-/* The GL thread of the current context, as a pthread_t; NULL without one. */
+-void *ps5_opengl_worker(void);
+-void *
+-ps5_opengl_worker(void)
+-{
+-   struct gl_context *ctx = ps5_current_context ? ps5_current_context->st->ctx : NULL;
+-   return ctx && ctx->GLThread.enabled ? (void *)ctx->GLThread.queue.threads[0] : NULL;
+-}
+-
+-EGLAPI EGLBoolean EGLAPIENTRY
+-eglSwapBuffers(EGLDisplay display, EGLSurface surface_handle)
++/* Shows the current surface. */
++static EGLBoolean
++ps5_swap_current(struct ps5_egl_surface *surface)
+ {
+-   struct ps5_egl_surface *surface;
+-   struct pipe_fence_handle *fence = NULL;
+-
+-   PS5_EGL_LOCK();
+-   surface = ps5_surface(surface_handle);
+-
+-   if (!ps5_valid_display(display, true)) {
+-      ps5_set_error(EGL_BAD_DISPLAY);
+-      return EGL_FALSE;
+-   }
+-   if (!surface) {
+-      ps5_set_error(EGL_BAD_SURFACE);
+-      return EGL_FALSE;
+-   }
+-   if (!ps5_current_context || ps5_current_draw != surface) {
+-      ps5_set_error(EGL_BAD_CURRENT_SURFACE);
+-      return EGL_FALSE;
+-   }
+    _mesa_glthread_finish(ps5_current_context->st->ctx);
++   struct pipe_fence_handle *fence = NULL;
+    if (surface->window && ps5_current_context->hud) {
+       hud_run(ps5_current_context->hud, NULL,
+               surface->targets[surface->buffer_index]);
+@@ -1340,6 +1316,102 @@ eglSwapBuffers(EGLDisplay display, EGLSurface surface_handle)
+    return EGL_TRUE;
+ }
+ 
++/* ---- the program's GL thread shows the picture ----
++ * ps5_opengl_run_later() queues `run` behind the program's GL calls. In there,
++ * ps5_opengl_borrow() makes a context of the app current on the GL thread, which
++ * reads the program's surface, ps5_opengl_swap_borrowed() shows what it drew, and
++ * ps5_opengl_give_back() puts the program's context back. None of them takes the
++ * EGL lock: who holds it may be waiting for this thread. So the app must not
++ * destroy these surfaces and contexts while a job is on its way. */
++bool ps5_opengl_plain_context; /* the next context gets no GL thread */
++bool ps5_opengl_run_later(void (*run)(void *), void *data);
++bool ps5_opengl_borrow(EGLSurface draw, EGLSurface read, EGLContext context);
++bool ps5_opengl_swap_borrowed(int interval);
++bool ps5_opengl_give_back(void);
++static struct ps5_egl_surface *ps5_lender_draw, *ps5_lender_read;
++static struct st_context *ps5_lender;
++
++bool
++ps5_opengl_run_later(void (*run)(void *), void *data)
++{
++   if (!ps5_current_context || !ps5_current_draw || !ps5_current_read)
++      return false;
++   ps5_lender = ps5_current_context->st; /* one job at a time, so nobody reads these now */
++   ps5_lender_draw = ps5_current_draw;
++   ps5_lender_read = ps5_current_read;
++   return ps5_gl_run_later(ps5_lender->ctx, run, data);
++}
++
++bool
++ps5_opengl_borrow(EGLSurface draw_handle, EGLSurface read_handle, EGLContext context_handle)
++{
++   struct ps5_egl_surface *draw = (struct ps5_egl_surface *)draw_handle;
++   struct ps5_egl_surface *read = (struct ps5_egl_surface *)read_handle;
++   struct ps5_egl_context *context = (struct ps5_egl_context *)context_handle;
++   if (!draw || !read || !context || draw->magic != PS5_EGL_SURFACE_MAGIC ||
++       read->magic != PS5_EGL_SURFACE_MAGIC || context->magic != PS5_EGL_CONTEXT_MAGIC ||
++       context->current || context->st->ctx->GLThread.enabled || ps5_current_context)
++      return false;
++   if (!st_api_make_current(context->st, &draw->drawable, &read->drawable))
++      return false;
++   ps5_current_context = context;
++   ps5_current_draw = draw;
++   ps5_current_read = read;
++   return true;
++}
++
++bool
++ps5_opengl_swap_borrowed(int interval)
++{
++   if (!ps5_current_context || !ps5_current_draw)
++      return false;
++   ps5_current_draw->swap_interval = interval <= 0 ? 0 : 1;
++   return ps5_swap_current(ps5_current_draw);
++}
++
++bool
++ps5_opengl_give_back(void)
++{
++   ps5_current_context = NULL;
++   ps5_current_draw = ps5_current_read = NULL;
++   const bool ok = st_api_make_current(ps5_lender, &ps5_lender_draw->drawable, &ps5_lender_read->drawable);
++   /* It sets the table for the program's side of the thread. */
++   _mesa_glapi_set_dispatch(ps5_lender->ctx->Dispatch.Current);
++   return ok;
++}
++
++/* The GL thread of the current context, as a pthread_t; NULL without one. */
++void *ps5_opengl_worker(void);
++void *
++ps5_opengl_worker(void)
++{
++   struct gl_context *ctx = ps5_current_context ? ps5_current_context->st->ctx : NULL;
++   return ctx && ctx->GLThread.enabled ? (void *)ctx->GLThread.queue.threads[0] : NULL;
++}
++
++EGLAPI EGLBoolean EGLAPIENTRY
++eglSwapBuffers(EGLDisplay display, EGLSurface surface_handle)
++{
++   struct ps5_egl_surface *surface;
++
++   PS5_EGL_LOCK();
++   surface = ps5_surface(surface_handle);
++
++   if (!ps5_valid_display(display, true)) {
++      ps5_set_error(EGL_BAD_DISPLAY);
++      return EGL_FALSE;
++   }
++   if (!surface) {
++      ps5_set_error(EGL_BAD_SURFACE);
++      return EGL_FALSE;
++   }
++   if (!ps5_current_context || ps5_current_draw != surface) {
++      ps5_set_error(EGL_BAD_CURRENT_SURFACE);
++      return EGL_FALSE;
++   }
++   return ps5_swap_current(surface);
++}
++
+ EGLAPI EGLBoolean EGLAPIENTRY
+ eglSwapInterval(EGLDisplay display, EGLint interval)
+ {
+diff --git a/src/egl/ps5_glthread.h b/src/egl/ps5_glthread.h
+index 75233e2..17b11f5 100644
+--- a/src/egl/ps5_glthread.h
++++ b/src/egl/ps5_glthread.h
+@@ -8,6 +8,9 @@
+  * - a fence gets its object at once, filled in later.
+  * - glCheckFramebufferStatus says "complete", as Mesa's own option for such
+  *   programs does, but not before the context has had many real answers.
++ * - the context that shows pictures (ps5_opengl_run_later) gets names of vertex
++ *   arrays from a stock, and for lasting maps with explicit flushes a copy in
++ *   ordinary memory, from which the GL thread takes each flushed part.
+  * The jobs travel as glDeleteSync calls with an odd "sync": the only queued
+  * call with just a pointer, and real ones are even. */
+ 
+@@ -16,6 +19,7 @@
+ 
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wsign-compare"
++#include "main/bufferobj.h"
+ #include "main/glthread_marshal.h"
+ #pragma clang diagnostic pop
+ #include "main/syncobj.h"
+@@ -25,10 +29,12 @@
+ #include "util/set.h"
+ #include "util/u_memory.h"
+ 
+-enum { PS5_GL_MAP_MOST = 4 << 20, PS5_GL_MAPS = 4, PS5_GL_FENCE_READY = 1, PS5_GL_FENCE_QUEUED = 2, PS5_GL_REAL_CHECKS = 300 };
++enum { PS5_GL_MAP_MOST = 4 << 20, PS5_GL_MAPS = 4, PS5_GL_FENCE_READY = 1, PS5_GL_FENCE_QUEUED = 2, PS5_GL_REAL_CHECKS = 300, PS5_GL_NAMES = 128, PS5_GL_LASTING = 256 };
+ 
+ struct ps5_gl_job {
+-   struct gl_sync_object *fence; /* else a map */
++   struct gl_sync_object *fence; /* else one of the next two, else a map */
++   void (*run)(void *);
++   void *copy; /* of a lasting map, or what `run` gets */
+    GLenum target;
+    GLbitfield access;
+    GLintptr offset;
+@@ -53,6 +59,127 @@ ps5_opengl_full_write_call(const void *return_address)
+    ps5_gl_full_write = return_address;
+ }
+ 
++/* ---- lasting maps ----
++ * Found by the address of the real map; the buffer can be another context's.
++ * An entry goes with its buffer's unmap or deletion, or when its address is
++ * given out again (glBufferData on a mapped buffer). */
++struct ps5_gl_lasting {
++   struct ps5_gl_lasting *next;
++   uint8_t *real, *copy;
++   size_t length;
++};
++static struct ps5_gl_lasting *ps5_gl_lastings[PS5_GL_LASTING];
++static simple_mtx_t ps5_gl_lasting_mutex = SIMPLE_MTX_INITIALIZER;
++static unsigned ps5_gl_lasting_count;
++
++static struct ps5_gl_lasting **
++ps5_gl_find_lasting(const void *real) /* with the mutex */
++{
++   struct ps5_gl_lasting **at = &ps5_gl_lastings[((uintptr_t)real >> 8 ^ (uintptr_t)real >> 16) % PS5_GL_LASTING];
++   while (*at && (*at)->real != real)
++      at = &(*at)->next;
++   return at;
++}
++
++static void
++ps5_gl_forget_lasting(const void *real)
++{
++   if (!real || !__atomic_load_n(&ps5_gl_lasting_count, __ATOMIC_ACQUIRE))
++      return;
++   simple_mtx_lock(&ps5_gl_lasting_mutex);
++   struct ps5_gl_lasting **at = ps5_gl_find_lasting(real), *gone = *at;
++   void *old = NULL;
++   if (gone) {
++      /* Another thread of the program may still write a little: free it later. */
++      static void *kept[64];
++      static unsigned turn;
++      old = kept[turn];
++      kept[turn] = gone->copy;
++      turn = (turn + 1) % ARRAY_SIZE(kept);
++      *at = gone->next;
++      __atomic_fetch_sub(&ps5_gl_lasting_count, 1, __ATOMIC_RELEASE);
++   }
++   simple_mtx_unlock(&ps5_gl_lasting_mutex);
++   free(old);
++   free(gone);
++}
++
++static void *
++ps5_gl_mapped(struct gl_context *ctx, GLenum target)
++{
++   void *real = NULL;
++   if (__atomic_load_n(&ps5_gl_lasting_count, __ATOMIC_ACQUIRE))
++      CALL_GetBufferPointerv(ctx->Dispatch.Current, (target, GL_BUFFER_MAP_POINTER, &real));
++   return real;
++}
++
++static _glptr_UnmapBuffer ps5_gl_real_unmap;
++static _glptr_FlushMappedBufferRange ps5_gl_real_flush;
++static _glptr_DeleteBuffers ps5_gl_real_delete;
++
++static GLboolean GLAPIENTRY
++ps5_gl_run_unmap(GLenum target)
++{
++   GET_CURRENT_CONTEXT(ctx);
++   void *real = ps5_gl_mapped(ctx, target);
++   const GLboolean ok = ps5_gl_real_unmap(target);
++   ps5_gl_forget_lasting(real);
++   return ok;
++}
++
++static void GLAPIENTRY
++ps5_gl_run_flush(GLenum target, GLintptr offset, GLsizeiptr length)
++{
++   GET_CURRENT_CONTEXT(ctx);
++   void *real = ps5_gl_mapped(ctx, target);
++   if (real) {
++      simple_mtx_lock(&ps5_gl_lasting_mutex);
++      const struct ps5_gl_lasting *map = *ps5_gl_find_lasting(real);
++      if (map && offset >= 0 && length > 0 && (size_t)offset <= map->length && (size_t)length <= map->length - (size_t)offset)
++         memcpy(map->real + offset, map->copy + offset, length);
++      simple_mtx_unlock(&ps5_gl_lasting_mutex);
++   }
++   ps5_gl_real_flush(target, offset, length);
++}
++
++static void GLAPIENTRY
++ps5_gl_run_delete(GLsizei n, const GLuint *names)
++{
++   GET_CURRENT_CONTEXT(ctx);
++   if (__atomic_load_n(&ps5_gl_lasting_count, __ATOMIC_ACQUIRE) && names)
++      for (GLsizei i = 0; i < n; ++i) {
++         struct gl_buffer_object *buffer = _mesa_lookup_bufferobj(ctx, names[i]);
++         if (buffer)
++            ps5_gl_forget_lasting(buffer->Mappings[MAP_USER].Pointer);
++      }
++   ps5_gl_real_delete(n, names);
++}
++
++/* On the GL thread: the real map for `copy`, which the program has already. */
++static void
++ps5_gl_make_lasting(struct gl_context *ctx, const struct ps5_gl_job *job)
++{
++   void *real = CALL_MapBufferRange(ctx->Dispatch.Current, (job->target, job->offset, job->length, job->access));
++   struct ps5_gl_lasting *map = real ? malloc(sizeof(*map)) : NULL;
++   if (!map) {
++      /* The program writes into the copy for good: it must stay. */
++      printf("[ps5-egl] a lasting map failed: target=%x access=%x length=%ld\n", job->target, job->access, (long)job->length);
++      return;
++   }
++   ps5_gl_forget_lasting(real);
++   *map = (struct ps5_gl_lasting){.real = real, .copy = job->copy, .length = job->length};
++   simple_mtx_lock(&ps5_gl_lasting_mutex);
++   struct ps5_gl_lasting **at = ps5_gl_find_lasting(real);
++   map->next = *at;
++   *at = map;
++   __atomic_fetch_add(&ps5_gl_lasting_count, 1, __ATOMIC_RELEASE);
++   simple_mtx_unlock(&ps5_gl_lasting_mutex);
++}
++
++/* The context that shows pictures; the others keep waiting, because their
++ * buffers are for use elsewhere at once. */
++static struct gl_context *ps5_gl_showing;
++
+ /* For the log: maps without and with waiting, fences, framebuffer checks. */
+ uint64_t ps5_gl_thread_counts[4];
+ 
+@@ -85,7 +212,11 @@ ps5_gl_run_job(GLsync sync)
+       return;
+    }
+    struct ps5_gl_job *job = (struct ps5_gl_job *)((uintptr_t)sync - 1);
+-   if (job->fence) {
++   if (job->run) {
++      job->run(job->copy);
++   } else if (job->copy) {
++      ps5_gl_make_lasting(ctx, job);
++   } else if (job->fence) {
+       struct pipe_fence_handle *fence = NULL;
+       ctx->pipe->flush(ctx->pipe, &fence, 0);
+       simple_mtx_lock(&job->fence->mutex);
+@@ -135,6 +266,19 @@ ps5_gl_map_range(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield a
+          return job->data;
+       }
+    }
++   const GLbitfield lasting = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_FLUSH_EXPLICIT_BIT;
++   if (ctx == ps5_gl_showing && offset == 0 && length > 0 && length <= 16 * PS5_GL_MAP_MOST &&
++       (access & lasting) == lasting && !(access & ~(lasting | GL_MAP_UNSYNCHRONIZED_BIT | discards))) {
++      struct ps5_gl_job *job = NULL;
++      void *copy = NULL;
++      if (!posix_memalign((void **)&job, 64, sizeof(*job)) && !posix_memalign(&copy, 64, length)) {
++         *job = (struct ps5_gl_job){.copy = copy, .target = target, .access = access, .offset = offset, .length = length};
++         ps5_gl_queue_job(ctx, job);
++         __atomic_fetch_add(&ps5_gl_thread_counts[0], 1, __ATOMIC_RELAXED);
++         return copy;
++      }
++      free(job);
++   }
+    static unsigned shown;
+    if (__atomic_load_n(&shown, __ATOMIC_RELAXED) < 24 && __atomic_fetch_add(&shown, 1, __ATOMIC_RELAXED) < 24)
+       printf("[ps5-egl] map that waits: target=%x access=%x offset=%ld length=%ld known-call=%d\n",
+@@ -272,6 +416,47 @@ ps5_gl_run_server_wait(GLsync sync, GLbitfield flags, GLuint64 timeout)
+    _mesa_WaitSync(sync, flags, timeout);
+ }
+ 
++static _glptr_GenVertexArrays ps5_gl_wait_arrays;
++static void GLAPIENTRY
++ps5_gl_give_arrays(GLsizei n, GLuint *names)
++{
++   static GLuint stock[PS5_GL_NAMES]; /* only the showing context's, and only its thread's */
++   static unsigned left;
++   static struct gl_context *of;
++   GET_CURRENT_CONTEXT(ctx);
++   if (ctx != ps5_gl_showing || n <= 0 || n > PS5_GL_NAMES / 4 || !names) {
++      ps5_gl_wait_arrays(n, names);
++      return;
++   }
++   if (of != ctx) {
++      of = ctx;
++      left = 0;
++   }
++   for (GLsizei i = 0; i < n; ++i) {
++      if (!left) {
++         ps5_gl_wait_arrays(PS5_GL_NAMES, stock);
++         left = PS5_GL_NAMES;
++      }
++      names[i] = stock[PS5_GL_NAMES - left--];
++   }
++}
++
++/* Runs `run` on the GL thread of the current context, after all calls so far.
++ * False: there is none, nothing was done. */
++static bool
++ps5_gl_run_later(struct gl_context *ctx, void (*run)(void *), void *data)
++{
++   struct ps5_gl_job *job = NULL;
++   if (!ctx->GLThread.enabled || GET_FenceSync(ctx->MarshalExec) != ps5_gl_fence ||
++       posix_memalign((void **)&job, 64, sizeof(*job)))
++      return false;
++   *job = (struct ps5_gl_job){.run = run, .copy = data};
++   ps5_gl_showing = ctx;
++   ps5_gl_queue_job(ctx, job);
++   _mesa_glthread_flush_batch(ctx);
++   return true;
++}
++
+ /* After _mesa_glthread_init, before the context is used. */
+ static void
+ ps5_gl_thread_hooks(struct st_context *st)
+@@ -285,14 +470,24 @@ ps5_gl_thread_hooks(struct st_context *st)
+       return;
+    }
+    ps5_gl_queue_unmap = GET_UnmapBuffer(ctx->MarshalExec);
++   ps5_gl_wait_arrays = GET_GenVertexArrays(ctx->MarshalExec);
++   if (GET_UnmapBuffer(ctx->Dispatch.Current) != ps5_gl_run_unmap) {
++      ps5_gl_real_unmap = GET_UnmapBuffer(ctx->Dispatch.Current);
++      ps5_gl_real_flush = GET_FlushMappedBufferRange(ctx->Dispatch.Current);
++      ps5_gl_real_delete = GET_DeleteBuffers(ctx->Dispatch.Current);
++   }
+    struct _glapi_table *const direct[] = {ctx->Dispatch.OutsideBeginEnd, ctx->Dispatch.Exec, ctx->Dispatch.Current};
+    for (unsigned i = 0; i < ARRAY_SIZE(direct); ++i)
+       if (direct[i]) {
+          SET_DeleteSync(direct[i], ps5_gl_run_job);
+          SET_WaitSync(direct[i], ps5_gl_run_server_wait);
++         SET_UnmapBuffer(direct[i], ps5_gl_run_unmap);
++         SET_FlushMappedBufferRange(direct[i], ps5_gl_run_flush);
++         SET_DeleteBuffers(direct[i], ps5_gl_run_delete);
+       }
+    SET_MapBufferRange(ctx->MarshalExec, ps5_gl_map_range);
+    SET_UnmapBuffer(ctx->MarshalExec, ps5_gl_unmap);
++   SET_GenVertexArrays(ctx->MarshalExec, ps5_gl_give_arrays);
+    SET_FenceSync(ctx->MarshalExec, ps5_gl_fence);
+    SET_ClientWaitSync(ctx->MarshalExec, ps5_gl_wait_fence);
+    SET_GetSynciv(ctx->MarshalExec, ps5_gl_ask_fence);
+-- 
+2.98.0
+

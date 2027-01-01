@@ -24,6 +24,18 @@ void egl_host_times(int frames) { (void)frames; }
 struct guest_thread* core_draw_thread;
 void egl_host_settings(void) {}
 void egl_host_gl_thread(void) {}
+/* The second thread of the PC is the same one: what is asked for runs at once, in the order the console has. */
+int pc_later, pc_laters;
+static struct { EGLDisplay d; EGLSurface draw, read; EGLContext x; } lender;
+int egl_host_later(void (*run)(void*), void* data) { if (!pc_later) return 0; ++pc_laters; run(data); return 1; }
+int egl_host_borrow(EGLSurface draw, EGLSurface read, EGLContext x) {
+  lender.d = eglGetCurrentDisplay(); lender.x = eglGetCurrentContext();
+  lender.draw = eglGetCurrentSurface(EGL_DRAW); lender.read = eglGetCurrentSurface(EGL_READ);
+  return eglMakeCurrent(lender.d, draw, read, x);
+}
+int egl_host_show(int interval) { (void)interval; return eglSwapBuffers(lender.d, eglGetCurrentSurface(EGL_DRAW)); }
+int egl_host_give_back(void) { return eglMakeCurrent(lender.d, lender.draw, lender.read, lender.x); }
+EGLContext egl_host_plain_context(EGLDisplay d, EGLConfig c, const EGLint* attributes) { return eglCreateContext(d, c, EGL_NO_CONTEXT, attributes); }
 void egl_host_try(void) {}
 void egl_host_save_shader(unsigned program, unsigned type, const char* text, size_t size) { (void)program; (void)type; (void)text; (void)size; }
 

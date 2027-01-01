@@ -217,7 +217,8 @@ static int broken(void) {
 
 int main(int argc, char** argv) {
   static const EGLint want[] = {EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 0, EGL_NONE};
-  int direct = argc > 1, w = 0, h = 0;
+  pc_later = argc > 1 && !strcmp(argv[1], "later");
+  int direct = argc > 1 && !pc_later, w = 0, h = 0;
   EGLint n = 0;
   if (direct && !strcmp(argv[1], "broken")) return broken();
   if (direct) pc_direct = "1";
@@ -371,6 +372,7 @@ int main(int argc, char** argv) {
   look();
   CHECK(four_colors(0, 0, 1920, 1080));
 
+  CHECK(pc_later ? pc_laters > 5 : !pc_laters);
   printf("%s egl layer%s (state, picture, sizes, names, errors)\n", bad ? "FAIL" : "ok  ", direct ? ", directly to the screen" : "");
   return bad != 0;
 }

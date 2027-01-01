@@ -15,8 +15,8 @@ layer=(src/ps5/egl.c src/ps5/egl_show.c tests/egl/pc.c)
 mapfile -t sdl < <(ls src/ps5/sdl_*.c | grep -v console)
 test_layer() {
   cc -o "$o/layer" tests/egl/layer_test.c "${layer[@]}" -lEGL -lOpenGL -lpthread || { echo "FAIL egl layer (compile)"; return; }
-  box "$o/layer" >"$o/layer.out" 2>&1 & box "$o/layer" direct >"$o/direct.out" 2>&1 & box "$o/layer" broken >"$o/broken.out" 2>&1; wait
-  for n in layer direct broken; do tail -1 "$o/$n.out" | grep '^ok' || echo "FAIL egl $n (see $o/$n.out)"; done
+  box "$o/layer" >"$o/layer.out" 2>&1 & box "$o/layer" direct >"$o/direct.out" 2>&1 & box "$o/layer" later >"$o/later.out" 2>&1 & box "$o/layer" broken >"$o/broken.out" 2>&1; wait
+  for n in layer direct later broken; do tail -1 "$o/$n.out" | grep '^ok' || echo "FAIL egl $n (see $o/$n.out)"; done
 }
 tls() {
   nice -n 19 "${PS5_CLANG:-clang}" -O1 -g -femulated-tls -c -o "$o/tls_vars.o" tests/egl/tls_vars.c && cc -fsanitize=address,undefined -Wl,-z,muldefs -o "$o/tls" tests/egl/tls_test.c "$o/tls_vars.o" src/ps5/egl_tls.c -lpthread || { echo "FAIL egl thread variables (compile)"; return; }

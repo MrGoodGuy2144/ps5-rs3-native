@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,8 +32,11 @@ EGLSurface egl_host_screen(EGLDisplay d, EGLConfig c, int width, int height) {
   return eglCreateWindowSurface(d, c, 0, NULL);
 }
 int egl_host_hz(EGLDisplay d) {
+  /* Asked once, when the screen is opened: the driver's lock must not be taken on its second thread. */
+  static int known;
   EGLint w = 0, h = 0, hz = 0;
-  return eglGetDisplayModePS5(d, &w, &h, &hz) ? hz : 0;
+  if (!known && eglGetDisplayModePS5(d, &w, &h, &hz)) known = hz;
+  return known;
 }
 
 /* Mesa has an entry for every OpenGL name it ever heard of; those that this kind of context lacks only report an error.
@@ -106,7 +110,33 @@ int scePthreadGetaffinity(pthread_t, uint64_t*);
 int scePthreadSetaffinity(pthread_t, uint64_t);
 int scePthreadGetprio(pthread_t, int*);
 int scePthreadSetprio(pthread_t, int);
-void egl_host_gl_thread(void) { if (core_debug()) __atomic_store_n(&core_gl_thread, ps5_opengl_worker(), __ATOMIC_RELEASE); }
+void egl_host_gl_thread(void) {
+  if (!core_debug()) return;
+  __atomic_store_n(&core_draw_thread, guest_self(), __ATOMIC_RELEASE);
+  __atomic_store_n(&core_gl_thread, ps5_opengl_worker(), __ATOMIC_RELEASE);
+}
+extern bool ps5_opengl_plain_context;
+bool ps5_opengl_run_later(void (*run)(void*), void* data);
+bool ps5_opengl_borrow(EGLSurface draw, EGLSurface read, EGLContext x);
+bool ps5_opengl_swap_borrowed(int interval);
+bool ps5_opengl_give_back(void);
+int egl_host_later(void (*run)(void*), void* data) {
+  static int wish = -1; /* PS5_GLTHREAD_SHOW=0: the program's thread shows the pictures, as before */
+  if (wish < 0) { const char* w = core_getenv("PS5_GLTHREAD_SHOW"); wish = !w || *w != '0'; }
+  int ok = wish && ps5_opengl_run_later(run, data);
+  static int told = -1;
+  if (told != ok) { told = ok; core_log("EGL: pictures are shown by the %s", ok ? "driver's second thread" : "program's thread"); }
+  return ok;
+}
+int egl_host_borrow(EGLSurface draw, EGLSurface read, EGLContext x) { return ps5_opengl_borrow(draw, read, x); }
+int egl_host_show(int interval) { return ps5_opengl_swap_borrowed(interval); }
+int egl_host_give_back(void) { return ps5_opengl_give_back(); }
+EGLContext egl_host_plain_context(EGLDisplay d, EGLConfig c, const EGLint* attributes) {
+  ps5_opengl_plain_context = true; /* contexts of the program made just now would only lose speed */
+  EGLContext x = eglCreateContext(d, c, EGL_NO_CONTEXT, attributes);
+  ps5_opengl_plain_context = false;
+  return x;
+}
 void egl_host_try(void) {
   static const char* const name[4] = {"as the system does it", "first half", "second half", "as the system does it, high priority"};
   static uint64_t all;

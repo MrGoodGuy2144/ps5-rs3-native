@@ -44,7 +44,8 @@ static int open_screen(EGLDisplay d, EGLConfig c) { /* with g_lock */
                                       EGL_CONTEXT_OPENGL_PROFILE_MASK_KHR, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT_KHR, EGL_NONE};
   if (g.screen == EGL_NO_SURFACE) g.screen = egl_host_screen(d, c, g.width, g.height);
   if (g.screen == EGL_NO_SURFACE) return 0;
-  if (g.context == EGL_NO_CONTEXT) g.context = eglCreateContext(d, c, EGL_NO_CONTEXT, attributes);
+  if (g.context == EGL_NO_CONTEXT) g.context = egl_host_plain_context(d, c, attributes);
+  if (g.context != EGL_NO_CONTEXT && !g.ready) egl_host_hz(d);
   return g.context != EGL_NO_CONTEXT;
 }
 
@@ -159,7 +160,6 @@ static void count_frame(EGLDisplay d, double drawn, double shown) {
   static int frames;
   if (!core_debug()) return;
   if (!start) { start = last = shown; egl_host_times(0); }
-  __atomic_store_n(&core_draw_thread, guest_self(), __ATOMIC_RELEASE);
   if (shown - last > longest) longest = shown - last;
   last = shown;
   waited += shown - drawn;
@@ -174,12 +174,11 @@ static void count_frame(EGLDisplay d, double drawn, double shown) {
   }
 }
 
-int egl_show(EGLDisplay d, const struct egl_surface* s, int* switched) {
+static int show(EGLDisplay d, const struct egl_surface* s, int* switched, int later) {
   struct ps5_sdl_overlay layer[PS5_SDL_LAYERS];
   int visible[PS5_SDL_LAYERS], any = 0, ok = 0;
   double drawn = core_debug() ? now_ms() : 0;
   pthread_mutex_lock(&g_lock);
-  egl_host_gl_thread();
   ps5_sdl_cursor(&g.cursor);
   int pointer = g.cursor.visible && g.cursor.width > 0 && g.cursor.height > 0;
   for (int i = 0; i < PS5_SDL_LAYERS; ++i) any |= visible[i] = ps5_sdl_overlay(i, g.width, g.height, &layer[i]);
@@ -189,8 +188,8 @@ int egl_show(EGLDisplay d, const struct egl_surface* s, int* switched) {
   } else {
     glFlush();
     if (!open_screen(d, s->config)) goto out;
-    *switched = 1;
-    if (!eglMakeCurrent(d, g.screen, s->real, g.context)) goto out;
+    *switched = !later || egl_host_borrow(g.screen, s->real, g.context);
+    if (!*switched || (!later && !eglMakeCurrent(d, g.screen, s->real, g.context))) goto out;
     if (!g.ready) make_objects();
     if (g.ready < 0) goto out;
     struct area a = picture_area(s->width, s->height);
@@ -212,11 +211,54 @@ int egl_show(EGLDisplay d, const struct egl_surface* s, int* switched) {
       g.texture[i].change = layer[i].change;
       draw(layer[i].x, layer[i].y, layer[i].width, layer[i].height, 1, 0);
     }
-    if (g.interval != s->interval && eglSwapInterval(d, s->interval)) g.interval = s->interval;
-    ok = eglSwapBuffers(d, g.screen);
+    if (later) {
+      ok = egl_host_show(s->interval);
+      g.interval = -1;
+    } else {
+      if (g.interval != s->interval && eglSwapInterval(d, s->interval)) g.interval = s->interval;
+      ok = eglSwapBuffers(d, g.screen);
+    }
   }
   if (ok) { __atomic_add_fetch(&core_frames, 1, __ATOMIC_RELAXED); ps5_sdl_frame(); count_frame(d, drawn, core_debug() ? now_ms() : 0); }
 out:
   pthread_mutex_unlock(&g_lock);
   return ok;
+}
+
+int egl_show(EGLDisplay d, const struct egl_surface* s, int* switched) { return show(d, s, switched, 0); }
+
+/* ---- on the second thread: one picture at a time ---- */
+static struct { EGLDisplay d; struct egl_surface s; int busy, failed; } g_later; /* with g_later_lock */
+static pthread_mutex_t g_later_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_later_done = PTHREAD_COND_INITIALIZER;
+
+static void run_later(void* unused) {
+  int switched = 0;
+  (void)unused;
+  int ok = show(g_later.d, &g_later.s, &switched, 1);
+  if (switched && !egl_host_give_back()) core_die("EGL: the program's context does not come back after a frame on the second thread");
+  pthread_mutex_lock(&g_later_lock);
+  g_later.failed = !ok;
+  g_later.busy = 0;
+  pthread_cond_broadcast(&g_later_done);
+  pthread_mutex_unlock(&g_later_lock);
+}
+void egl_show_wait(void) {
+  pthread_mutex_lock(&g_later_lock);
+  while (g_later.busy) pthread_cond_wait(&g_later_done, &g_later_lock);
+  pthread_mutex_unlock(&g_later_lock);
+}
+int egl_show_later(EGLDisplay d, const struct egl_surface* s) {
+  egl_show_wait(); /* so the program is never more than a picture ahead */
+  if (g_later.failed) { g_later.failed = 0; return 0; }
+  pthread_mutex_lock(&g_lock);
+  int ready = g.ready > 0;
+  pthread_mutex_unlock(&g_lock);
+  if (!ready || s->on_screen) return 0; /* the first picture makes the screen and our objects */
+  g_later.d = d;
+  g_later.s = *s;
+  g_later.busy = 1;
+  if (egl_host_later(run_later, NULL)) return 1;
+  g_later.busy = 0;
+  return 0;
 }

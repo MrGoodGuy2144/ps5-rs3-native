@@ -17,6 +17,10 @@ four objects that are rebuilt with `patches/` and `psbc/`:
 - `0016`: releasing the resources of finished draws fetches their counts ahead; `ps5_opengl_worker()` for the app's profile.
 - `0017`: image copies (glCopyImageSubData) of plain color and depth images run on the GPU; they waited for it and copied by CPU (part of
   switch 16384). The driver's `memcmp` is ours (`src/ps5/egl_memcmp.c`): the console's took a tenth of its time.
+- `0018`: with the second GL thread, that thread also shows the pictures (`ps5_opengl_run_later()` and the functions after it, used by
+  `src/ps5/egl_show.c`; `PS5_GLTHREAD_SHOW=0` switches it off), and the program no longer waits at lasting buffer maps with
+  explicit flushes and at new vertex arrays.
+- `0019`: `0017` also for R11G11B10 and the other float formats the client's scene uses.
 - `9001`: off-screen surfaces up to 3840x2160 in every screen mode, because the client's window is one (src/ps5/egl.c).
 
 `make driver` (build.sh) makes `.local/gl-sdk`, and `make app` does it when needed. It needs two things, by default links:

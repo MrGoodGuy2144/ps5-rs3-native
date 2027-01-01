@@ -124,6 +124,7 @@ static void drop_surface(struct egl_surface* s) {
 EGLBoolean ps5_eglTerminate(EGLDisplay d) {
   if (d == EGL_NO_DISPLAY || d != g_display) return fail(EGL_BAD_DISPLAY);
   if (!__atomic_exchange_n(&g_open, 0, __ATOMIC_ACQ_REL)) return good();
+  egl_show_wait();
   EGLContext contexts[MAX_CONTEXTS];
   pthread_mutex_lock(&g_lock);
   int n = g_ncontexts;
@@ -254,6 +255,7 @@ EGLSurface ps5_eglCreatePbufferSurface(EGLDisplay d, EGLConfig c, const EGLint* 
 EGLBoolean ps5_eglDestroySurface(EGLDisplay d, EGLSurface handle) {
   struct egl_surface* s;
   if (!display_ok(d) || !(s = surface_ok(handle))) return EGL_FALSE;
+  egl_show_wait();
   drop_surface(s);
   return good();
 }
@@ -303,6 +305,7 @@ static void now_current(EGLContext x, struct egl_surface* draw, struct egl_surfa
 
 EGLBoolean ps5_eglMakeCurrent(EGLDisplay d, EGLSurface draw_handle, EGLSurface read_handle, EGLContext x) {
   struct egl_surface *draw = NULL, *read = NULL;
+  egl_show_wait();
   if (x == EGL_NO_CONTEXT && draw_handle == EGL_NO_SURFACE && read_handle == EGL_NO_SURFACE) {
     if (d == EGL_NO_DISPLAY || d != g_display) return fail(EGL_BAD_DISPLAY); /* also allowed after eglTerminate */
     if (!eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT)) return from_driver(EGL_FALSE);
@@ -388,6 +391,9 @@ EGLBoolean ps5_eglSwapBuffers(EGLDisplay d, EGLSurface handle) {
   int switched = 0, shown = 1;
   EGLint error = EGL_SUCCESS;
   if (ps5_sdl_window_is_main(s->window)) {
+    int w, h;
+    egl_host_gl_thread();
+    if (wanted_size(s->window, &w, &h) && w == s->width && h == s->height && s->real == eglGetCurrentSurface(EGL_DRAW) && egl_show_later(d, s)) { failed = 0; return good(); }
     shown = egl_show(d, s, &switched);
     if (!shown) error = eglGetError();
   } else glFlush();

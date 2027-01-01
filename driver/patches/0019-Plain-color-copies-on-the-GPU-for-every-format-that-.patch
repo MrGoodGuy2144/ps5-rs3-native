@@ -1,0 +1,27 @@
+From 4fd07728c8f67c64158eedbf970c816bb17f540e Mon Sep 17 00:00:00 2001
+From: MrGoodGuy2144 <58582841+MrGoodGuy2144@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 03:02:47 -0500
+Subject: [PATCH] Plain color copies on the GPU for every format that resolves
+ there
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gallium/ps5/ps5_screen.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/gallium/ps5/ps5_screen.c b/src/gallium/ps5/ps5_screen.c
+index 8940149..0608c1e 100644
+--- a/src/gallium/ps5/ps5_screen.c
++++ b/src/gallium/ps5/ps5_screen.c
+@@ -8786,7 +8786,7 @@ ps5_blit_gpu_color(struct ps5_context *context, const struct pipe_blit_info *inf
+         info->src.format != PIPE_FORMAT_R8_UNORM &&
+         info->src.format != PIPE_FORMAT_R8G8_UNORM &&
+         info->src.format != PIPE_FORMAT_R16G16B16A16_FLOAT &&
+-        !(resolve && ps5_resolve_format(info->src.format))) ||
++        !ps5_resolve_format(info->src.format)) ||
+        (resolve && info->src.format != PIPE_FORMAT_R8G8B8A8_UNORM && !ps5_resolve_format(info->src.format)))
+       return false;
+    for (unsigned i = 0; i < 2; ++i) {
+-- 
+2.98.0
+
