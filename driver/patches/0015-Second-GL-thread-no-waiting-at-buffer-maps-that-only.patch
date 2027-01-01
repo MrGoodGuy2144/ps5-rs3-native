@@ -1,4 +1,4 @@
-From a23ec99f67190cbf8e5480e40a652b88b229c995 Mon Sep 17 00:00:00 2001
+From 499f35289f68aab712cbd7f531eb06565a0b7087 Mon Sep 17 00:00:00 2001
 From: MrGoodGuy2144 <58582841+MrGoodGuy2144@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 02:19:30 -0500
 Subject: [PATCH] Second GL thread: no waiting at buffer maps that only write,
@@ -7,12 +7,12 @@ Subject: [PATCH] Second GL thread: no waiting at buffer maps that only write,
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
  src/egl/ps5_egl.c      |   4 +
- src/egl/ps5_glthread.h | 258 +++++++++++++++++++++++++++++++++++++++++
- 2 files changed, 262 insertions(+)
+ src/egl/ps5_glthread.h | 264 +++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 268 insertions(+)
  create mode 100644 src/egl/ps5_glthread.h
 
 diff --git a/src/egl/ps5_egl.c b/src/egl/ps5_egl.c
-index 07ebaed..b2a11fe 100644
+index 07ebaed..cfcafbb 100644
 --- a/src/egl/ps5_egl.c
 +++ b/src/egl/ps5_egl.c
 @@ -24,6 +24,7 @@
@@ -29,16 +29,16 @@ index 07ebaed..b2a11fe 100644
        _mesa_glthread_init(context->st->ctx);
 +      const char *waiting = getenv("PS5_GLTHREAD_WAITS"); /* 1: as Mesa does it */
 +      if (!waiting || strcmp(waiting, "1"))
-+         ps5_gl_thread_hooks(context->st->ctx);
++         ps5_gl_thread_hooks(context->st);
        printf("[ps5-egl] glthread=%u\n", context->st->ctx->GLThread.enabled);
     }
     context->magic = PS5_EGL_CONTEXT_MAGIC;
 diff --git a/src/egl/ps5_glthread.h b/src/egl/ps5_glthread.h
 new file mode 100644
-index 0000000..0c0f3bc
+index 0000000..c144a98
 --- /dev/null
 +++ b/src/egl/ps5_glthread.h
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,264 @@
 +// PS5 OpenGL - OpenGL implementation for PlayStation 5.
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
@@ -278,10 +278,16 @@ index 0000000..0c0f3bc
 +
 +/* After _mesa_glthread_init, before the context is used. */
 +static void
-+ps5_gl_thread_hooks(struct gl_context *ctx)
++ps5_gl_thread_hooks(struct st_context *st)
 +{
++   struct gl_context *ctx = st->ctx;
 +   if (!ctx->GLThread.enabled || !ctx->MarshalExec)
 +      return;
++   /* This file and the Mesa library must agree about Mesa's structures. */
++   if (ctx->st != st || ctx->pipe != st->pipe || ctx->screen != st->screen) {
++      printf("[ps5-egl] glthread: built with other switches than Mesa, so maps and fences wait\n");
++      return;
++   }
 +   ps5_gl_queue_unmap = GET_UnmapBuffer(ctx->MarshalExec);
 +   struct _glapi_table *const direct[] = {ctx->Dispatch.OutsideBeginEnd, ctx->Dispatch.Exec, ctx->Dispatch.Current};
 +   for (unsigned i = 0; i < ARRAY_SIZE(direct); ++i)
